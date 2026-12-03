@@ -73,6 +73,7 @@ Görüntü cihazın işlemcisi yetişsin diye küçük ve hafif tutulur: 1024 pi
 ## Sorun giderme
 
 - **Cihaz listede yok:** Cihaz açık mı (ekranı açık), aynı ağda mı, geliştirici seçeneklerinde hata ayıklama ayarları açık mı? Telefonlarda Kablosuz hata ayıklama ekran kilitlenince ya da Wi-Fi değişince kendiliğinden kapanabilir; yeniden açıp **Ağı yeniden tara**'ya basın. Hâlâ yoksa **"Listede yok mu? Eşleştirme kodu ile eşleştir"** düğmesini kullanın ya da adresi elle yazın.
+- **Cihaz başka ağda mı?** Cihaz ekleme penceresindeki **Ağ bilgisi (kopyala)** düğmesi bilgisayarın adresini, Wi-Fi adını, ağda görünen cihazları ve taramanın sonucunu gösterir ve panoya kopyalar. Cihazın Kablosuz hata ayıklama ekranındaki adres, bilgisayarın adresiyle aynı başlangıca sahip olmalı (ör. ikisi de 192.168.1.…). Yardım isterken bu metni yapıştırın; şifre içermez.
 - **Windows ilk taramada "ağ erişimine izin ver" sorarsa** izin verin: cihaz duyurularını dinlemek içindir.
 - **Gecikme çok:** Cihaz aynı anda ağır video oynatıyorsa işlemcisi yetişemez.
 - **Bağlantı koptu / adres değişti:** Program cihazı seri numarasıyla ağda yeniden arar; bulamazsa kurulumu açmayı önerir.

@@ -18,8 +18,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Android Ekran")]
 [assembly: AssemblyProduct("Android TV, tablet ve telefonu PC'den yönetme")]
-[assembly: AssemblyVersion("1.4.1.0")]
-[assembly: AssemblyFileVersion("1.4.1.0")]
+[assembly: AssemblyVersion("1.4.2.0")]
+[assembly: AssemblyFileVersion("1.4.2.0")]
 
 static class Program
 {
@@ -120,7 +120,9 @@ static class Program
         if (ti >= 0 && ti + 1 < args.Length)
         {   // Sorun giderme: ağdaki cihazları bulup dosyaya yazar, pencere açmaz.
             var sonuc = KurulumFormu.CihazlariBul(AdbYolu(scr), m => { });
-            File.WriteAllLines(args[ti + 1], sonuc.Select(b => b.ToString()).ToArray(), Encoding.UTF8);
+            var satirlar = sonuc.Select(b => b.ToString()).ToList();
+            satirlar.Add(""); satirlar.Add(AgBilgisi(AdbYolu(scr)));
+            File.WriteAllLines(args[ti + 1], satirlar.ToArray(), Encoding.UTF8);
             return;
         }
 
@@ -665,6 +667,54 @@ static class Program
         return l;
     }
 
+    // Son taramanın özeti (Ağ bilgisi penceresi için).
+    public static int SonMdnsPaket = -1;
+    public static string SonMdnsHizmet = "", SonTaramaOzet = "";
+
+    // Bu bilgisayarın ağ bilgisi: adresler, Wi-Fi adı, ağda görünen cihaz sayısı. Şifre içermez.
+    public static string AgBilgisi(string adb)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine(UygulamaAdi + " " + Application.ProductVersion + " - ağ bilgisi (" + DateTime.Now.ToString("dd.MM.yyyy HH:mm") + ")");
+        sb.AppendLine();
+        sb.AppendLine("Bu bilgisayarın ağları:");
+        foreach (var ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
+            if (ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Loopback) continue;
+            var ip = ni.GetIPProperties();
+            foreach (var ua in ip.UnicastAddresses)
+            {
+                if (ua.Address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) continue;
+                string ag = "";
+                foreach (var g in ip.GatewayAddresses)
+                    if (g.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork) ag = " modem " + g.Address;
+                string maske = "";
+                try { maske = " maske " + ua.IPv4Mask; } catch { }
+                sb.AppendLine("  " + ni.Name + " (" + ni.Description + "): " + ua.Address + maske + ag);
+            }
+        }
+        string o;
+        Calistir("netsh", "wlan show interfaces", 8000, out o);
+        var ssid = Regex.Matches(o, @"^\s*SSID\s*:\s*(.+?)\s*$", RegexOptions.Multiline).Cast<Match>().Select(m => m.Groups[1].Value).ToArray();
+        sb.AppendLine("Wi-Fi adı: " + (ssid.Length > 0 ? string.Join(", ", ssid) : "(Wi-Fi'ye bağlı değil, kablolu)"));
+        Calistir("arp", "-a", 8000, out o);
+        var komsu = Regex.Matches(o, @"^\s*(\d+\.\d+\.\d+\.\d+)\s+[0-9a-f]{2}-", RegexOptions.Multiline | RegexOptions.IgnoreCase)
+            .Cast<Match>().Select(m => m.Groups[1].Value)
+            .Where(x => !x.EndsWith(".255") && int.Parse(x.Split('.')[0]) < 224).Distinct().ToList();
+        sb.AppendLine("Ağda görünen diğer cihazlar (" + komsu.Count + "): " + string.Join(", ", komsu.ToArray()));
+        sb.AppendLine();
+        sb.AppendLine("Son tarama: " + (SonTaramaOzet == "" ? "(yapılmadı)" : SonTaramaOzet));
+        sb.AppendLine("Kablosuz hata ayıklama duyuruları: " + (SonMdnsPaket < 0 ? "(bakılmadı)" :
+            SonMdnsPaket + " paket" + (SonMdnsHizmet != "" ? " - " + SonMdnsHizmet : "")));
+        if (File.Exists(adb))
+        {
+            Calistir(adb, "devices -l", 8000, out o);
+            sb.AppendLine("Bağlı cihazlar (adb): " + Regex.Replace(o.Replace("\r", "").Replace("List of devices attached", "").Trim(), @"\n+", " | "));
+        }
+        return sb.ToString();
+    }
+
     public static List<MdnsKayit> MdnsAra(int sureMs)
     {
         var sonuc = new List<MdnsKayit>();
@@ -743,6 +793,8 @@ static class Program
             Thread.Sleep(40);
         }
         foreach (var u in soketler) try { u.Close(); } catch { }
+        SonMdnsPaket = paketSayisi;
+        SonMdnsHizmet = string.Join(", ", ptr.ToArray());
         Iz("mdns ham: soket=" + soketler.Count + " paket=" + paketSayisi + " ptr=[" + string.Join("; ", ptr.ToArray()) +
            "] srv=" + srv.Count + " a=" + a.Count);
         foreach (var s in srv)
@@ -904,6 +956,10 @@ static class Program
             eslestir.Click += (s, e) => Eslestir(null);
             Controls.Add(eslestir);
 
+            var agBilgi = new Button(); agBilgi.Text = "Ağ bilgisi (kopyala)..."; agBilgi.SetBounds(388, 432, 216, 30);
+            agBilgi.Click += (s, e) => AgBilgisiGoster();
+            Controls.Add(agBilgi);
+
             durum.SetBounds(16, 472, 588, 128);
             Controls.Add(durum);
 
@@ -916,6 +972,42 @@ static class Program
         {
             if (IsDisposed) return;
             if (InvokeRequired) BeginInvoke((MethodInvoker)(() => durum.Text = m)); else durum.Text = m;
+        }
+
+        // Ağ bilgisini bir pencerede gösterir ve panoya kopyalar (sorun olursa yardım isteyene göndermek için).
+        void AgBilgisiGoster()
+        {
+            Cursor = Cursors.WaitCursor;
+            string metin = AgBilgisi(Adb);
+            Cursor = Cursors.Default;
+            var f = new Form();
+            f.Text = UygulamaAdi + " - Ağ bilgisi"; f.Font = Font; f.Icon = Icon;
+            f.StartPosition = FormStartPosition.CenterParent; f.ClientSize = new Size(640, 420);
+            f.MinimizeBox = false;
+            var l = new Label(); l.SetBounds(12, 8, 616, 44);
+            l.Text = "Telefon/tabletteki \"Kablosuz hata ayıklama\" ekranında yazan adres, aşağıdaki bu bilgisayar adresiyle " +
+                     "aynı başlangıca sahip olmalı (ör. ikisi de " + OnEk() + "...). Bu bilgi panoya kopyalandı.";
+            f.Controls.Add(l);
+            var k = new TextBox(); k.Multiline = true; k.ReadOnly = true; k.ScrollBars = ScrollBars.Both; k.WordWrap = false;
+            k.Font = new Font("Consolas", 9.5f); k.SetBounds(12, 56, 616, 312); k.Text = metin.Replace("\n", "\r\n").Replace("\r\r", "\r");
+            k.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            f.Controls.Add(k);
+            var kop = new Button(); kop.Text = "Yeniden kopyala"; kop.SetBounds(400, 378, 130, 32);
+            kop.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
+            kop.Click += (s, e) => { try { Clipboard.SetText(metin); } catch { } };
+            f.Controls.Add(kop);
+            var kapat = new Button(); kapat.Text = "Kapat"; kapat.DialogResult = DialogResult.OK; kapat.SetBounds(538, 378, 90, 32);
+            kapat.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
+            f.Controls.Add(kapat); f.AcceptButton = kapat; f.CancelButton = kapat;
+            try { Clipboard.SetText(metin); } catch { }
+            f.ShowDialog(this);
+        }
+
+        // Bu bilgisayarın ağ başlangıcı, ör. "192.168.1." (birden fazla ağ varsa " ya da " ile).
+        static string OnEk()
+        {
+            var l = YerelAdresler().Select(a => { var b = a.GetAddressBytes(); return b[0] + "." + b[1] + "." + b[2] + "."; }).Distinct().ToArray();
+            return l.Length == 0 ? "?" : string.Join(" ya da ", l);
         }
 
         void Tara()
@@ -933,6 +1025,7 @@ static class Program
                     tara.Enabled = true; dugme.Enabled = true;
                     if (bulunan.Count == 0)
                         Durum("Ağda cihaz bulunamadı. Cihaz açık mı, aynı ağda mı? Geliştirici seçeneklerinde\n\"USB hata ayıklama\" ve \"Kablosuz / Ağ üzerinden hata ayıklama\" açık mı?\n" +
+                              "Cihazın Kablosuz hata ayıklama ekranındaki adres " + OnEk() + " ile başlamıyorsa cihaz başka ağda.\n" +
                               "Telefon ve tabletlerde önce \"eşleştirme kodu ile eşleştir\" gerekir.\nAdresi biliyorsanız elle yazıp \"Bağlan\"a basın.");
                     else
                     {
@@ -972,6 +1065,9 @@ static class Program
                 string a = m.Groups[2].Value;
                 if (!adresler.Any(x => x.Split(':')[0] == a.Split(':')[0])) { adresler.Add(a); mdnsSeri[a] = m.Groups[1].Value; }
             }
+            SonTaramaOzet = DateTime.Now.ToString("HH:mm") + ", " + kapi + " kapısı açık: " + acik.Count +
+                (acik.Count > 0 ? " (" + string.Join(", ", acik.ToArray()) + ")" : "") +
+                ", aday adresler: " + string.Join(", ", adresler.ToArray());
             durum(adresler.Count + " cihaz bulundu, adları okunuyor...");
             var sonuc = new Bulunan[adresler.Count];
             var isler = adresler.Select((a, i) => new Thread(() =>
