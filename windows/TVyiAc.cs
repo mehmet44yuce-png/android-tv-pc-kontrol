@@ -15,8 +15,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("TV'yi Aç")]
 [assembly: AssemblyProduct("Android TV'yi PC'den yönetme")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 static class Program
 {
@@ -69,6 +69,7 @@ static class Program
                 if (h != IntPtr.Zero) { ShowWindow(h, 9); SetForegroundWindow(h); }
                 return;
             }
+            if (!args.Contains("--guncelleme-yok") && Guncelle(kilit)) return;
             string scr = ScrcpyBul() ?? ScrcpyKur();
             if (scr == null) return;
             bool kurulum = args.Contains("--kur") || IpOku() == "";
@@ -80,6 +81,80 @@ static class Program
                 // Bağlanamadı: adresi değiştirmeyi öner.
                 if (!new KurulumFormu(scr, IpOku()).Goster()) return;
             }
+        }
+    }
+
+    // ---------- kendini güncelleme ----------
+    const string Depo = "mehmet44yuce-png/android-tv-pc-kontrol";
+
+    // GitHub'daki en yeni sürüm bu programdan yeniyse indirir, kendi yerine koyar ve yeniden açar.
+    // true: yeni sürüm başlatıldı, bu kopya kapanmalı. Her hata sessizce geçilir (internet yoksa vb.).
+    static bool Guncelle(Mutex kilit)
+    {
+        string exe = Application.ExecutablePath;
+        try { File.Delete(exe + ".eski"); } catch { }
+        try
+        {
+            System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072;   // TLS 1.2
+            string json;
+            using (var w = new ZamanliIstemci(4000))
+            {
+                w.Headers["User-Agent"] = "TVyiAc";
+                w.Headers["Accept"] = "application/vnd.github+json";
+                w.Encoding = Encoding.UTF8;
+                json = w.DownloadString("https://api.github.com/repos/" + Depo + "/releases/latest");
+            }
+            var etiket = System.Text.RegularExpressions.Regex.Match(json, "\"tag_name\"\\s*:\\s*\"v?([0-9.]+)\"");
+            var adres = System.Text.RegularExpressions.Regex.Match(json,
+                "\"browser_download_url\"\\s*:\\s*\"(https://[^\"]+/TVyiAc\\.exe)\"");
+            if (!etiket.Success || !adres.Success) return false;
+            Version yeni, simdiki = Assembly.GetExecutingAssembly().GetName().Version;
+            if (!Version.TryParse(etiket.Groups[1].Value, out yeni)) return false;
+            if (yeni.Major < 1) return false;
+            if (new Version(yeni.Major, yeni.Minor, Math.Max(yeni.Build, 0)) <=
+                new Version(simdiki.Major, simdiki.Minor, Math.Max(simdiki.Build, 0))) return false;
+
+            string gecici = exe + ".yeni";
+            bool indi = false;
+            Bekle("Yeni sürüm (" + etiket.Groups[1].Value + ") indiriliyor...", delegate
+            {
+                try
+                {
+                    using (var w = new ZamanliIstemci(120000))
+                    {
+                        w.Headers["User-Agent"] = "TVyiAc";
+                        w.DownloadFile(adres.Groups[1].Value, gecici);
+                    }
+                    // Bozuk/yarım indirme olmasın: geçerli bir .NET programı ve sürümü doğru mu?
+                    var ad = AssemblyName.GetAssemblyName(gecici);
+                    indi = ad.Version.Major == yeni.Major && ad.Version.Minor == yeni.Minor;
+                }
+                catch { indi = false; }
+            });
+            if (!indi) { try { File.Delete(gecici); } catch { } return false; }
+
+            File.Move(exe, exe + ".eski");          // çalışan program yeniden adlandırılabilir
+            try { File.Move(gecici, exe); }
+            catch { File.Move(exe + ".eski", exe); return false; }
+            kilit.ReleaseMutex();
+            var psi = new ProcessStartInfo(exe, string.Join(" ", Environment.GetCommandLineArgs().Skip(1)
+                .Select(a => "\"" + a + "\"").ToArray()));
+            psi.UseShellExecute = false;
+            Process.Start(psi);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    class ZamanliIstemci : System.Net.WebClient
+    {
+        readonly int ms;
+        public ZamanliIstemci(int ms) { this.ms = ms; }
+        protected override System.Net.WebRequest GetWebRequest(Uri u)
+        {
+            var r = base.GetWebRequest(u);
+            r.Timeout = ms;
+            return r;
         }
     }
 

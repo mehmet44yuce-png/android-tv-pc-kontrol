@@ -5,6 +5,25 @@
 set -u
 export PATH="/opt/homebrew/bin:/usr/local/bin:/snap/bin:$PATH"
 
+SURUM_BU="1.2.0"
+DEPO="mehmet44yuce-png/android-tv-pc-kontrol"
+
+# Kendini güncelle: GitHub'da daha yeni sürüm varsa bu betiği yenisiyle değiştirip yeniden başlar.
+# İnternet yoksa en çok 4 sn bekler ve sessizce devam eder. Kapatmak için: TV_AC_GUNCELLEME=0
+if [ "${TV_AC_GUNCELLEME:-1}" = "1" ] && command -v curl >/dev/null 2>&1 && [ -w "$0" ]; then
+    SON="$(curl -fsSL --max-time 4 -H 'User-Agent: tv-ac' "https://api.github.com/repos/$DEPO/releases/latest" 2>/dev/null \
+        | grep -m1 '"tag_name"' | sed -E 's/.*"v?([0-9.]+)".*/\1/')"
+    if [ -n "$SON" ] && [ "$SON" != "$SURUM_BU" ] && \
+       [ "$(printf '%s\n%s\n' "$SURUM_BU" "$SON" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n1)" = "$SON" ]; then
+        GECICI="$(mktemp)"
+        if curl -fsSL --max-time 30 "https://raw.githubusercontent.com/$DEPO/v$SON/linux-mac/tv-ac" -o "$GECICI" \
+           && head -n1 "$GECICI" | grep -q '^#!/usr/bin/env bash' && bash -n "$GECICI"; then
+            chmod 755 "$GECICI" && mv -f "$GECICI" "$0" && TV_AC_GUNCELLEME=0 exec "$0" "$@"
+        fi
+        rm -f "$GECICI"
+    fi
+fi
+
 AYAR="${XDG_CONFIG_HOME:-$HOME/.config}/tv-ac/tv.txt"
 IP="${1:-}"
 if [ -z "$IP" ] && [ -f "$AYAR" ]; then IP="$(head -n1 "$AYAR" | tr -d '[:space:]')"; fi
@@ -34,6 +53,15 @@ if [ "$ANA" -ge 2 ]; then
     if [ "$ANA" -gt 2 ] || [ "$ALT" -ge 4 ]; then ARG+=(--mouse=uhid); fi
 else
     ARG+=(--bit-rate=3M)
+fi
+
+# Fare geçişini hatırlat (beklemeden, kısa bildirim).
+if [ "$(uname)" = "Darwin" ]; then
+    IPUCU="TV penceresine tıklayınca fare TV'ye geçer. Geri almak için sol Option ya da Cmd tuşuna bir kez basın."
+    osascript -e "display notification \"$IPUCU\" with title \"TV'yi Aç\"" >/dev/null 2>&1 || true
+else
+    IPUCU="TV penceresine tıklayınca fare TV'ye geçer. Geri almak için sol Alt tuşuna bir kez basın."
+    command -v notify-send >/dev/null 2>&1 && notify-send -t 6000 "TV'yi Aç" "$IPUCU" || true
 fi
 
 GUNLUK="${XDG_CACHE_HOME:-$HOME/.cache}/tv-ac.log"

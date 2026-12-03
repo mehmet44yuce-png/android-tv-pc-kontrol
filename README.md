@@ -30,8 +30,10 @@ Kendiniz derlemek isterseniz: `windows\derle.ps1` (ek kurulum gerekmez, Windows'
 
 ## Linux
 
+[Releases](../../releases/latest) sayfasından **TVyiAc-linux.zip**'i indirip açın, klasörde bir terminal açıp:
+
 ```bash
-bash linux-mac/kur-linux.sh
+bash kur-linux.sh
 ```
 
 scrcpy ve adb'yi paket yöneticinizle kurar (apt, dnf, pacman, zypper ya da snap), TV adresini sorar, uygulama menüsüne ve masaüstüne **"TV'yi Aç"** koyar.
@@ -39,10 +41,10 @@ Not: Eski dağıtımların scrcpy paketi (2.4'ten eski) TV'de fare okunu destekl
 
 ## macOS
 
-[Homebrew](https://brew.sh) gerekir. Terminal'de:
+[Homebrew](https://brew.sh) gerekir. [Releases](../../releases/latest) sayfasından **TVyiAc-mac.zip**'i indirip açın, Terminal'de o klasöre geçip:
 
 ```bash
-bash linux-mac/kur-mac.command
+bash kur-mac.command
 ```
 
 scrcpy ve adb'yi kurar, TV adresini sorar, **~/Applications** içine ve masaüstüne **"TV'yi Aç"** uygulamasını koyar.
