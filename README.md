@@ -1,32 +1,32 @@
-# Android TV'yi PC'den yönetme
+# Android Ekran — Android TV, tablet ve telefonu PC'den yönetme
 
-Android TV'nin ekranını bilgisayarda bir pencerede açar. Bilgisayarın faresi ve klavyesiyle TV'yi kullanırsınız; TV'de gerçek bir fare oku görünür. Masaüstüne tek tıklık bir **"TV'yi Aç"** simgesi koyar.
+Android TV'nin, tabletin ya da telefonun ekranını bilgisayarda bir pencerede açar. Bilgisayarın faresi ve klavyesiyle cihazı kullanırsınız; cihazda gerçek bir fare oku görünür.
 
-**Windows, Linux ve macOS** için. Arkada açık kaynak [scrcpy](https://github.com/Genymobile/scrcpy) çalışır; bu depo onu kolay kurulan, TV için ayarlanmış bir uygulamaya çevirir.
+- **Ağ taraması:** Aynı ağdaki Android cihazları kendisi bulur, adlarıyla listeler (ör. "TV - Vestel …", "Tablet - Samsung …"). IP adresi aramanız gerekmez.
+- **Birden fazla cihaz:** TV, tablet ve telefonu ayrı ayrı ekleyin; her biri için masaüstünde ayrı simge olur ("TV - Aç", "Tablet - Aç", "Telefon - Aç"). Aynı anda açılabilirler.
+- **Kendini günceller:** Her açılışta yeni sürüm var mı diye bakar, varsa kendini günceller.
+- **Windows, Linux ve macOS.** Arkada açık kaynak [scrcpy](https://github.com/Genymobile/scrcpy) çalışır.
 
-## TV'de bir kez yapılacaklar
+## Cihazda (TV / tablet / telefon) bir kez yapılacaklar
 
-1. **Ayarlar > Cihaz Tercihleri > Hakkında > Yapı** satırına 7 kez basın (geliştirici modu açılır).
-2. **Ayarlar > Cihaz Tercihleri > Geliştirici seçenekleri** içinde **USB hata ayıklama** ve **Ağ üzerinden hata ayıklama**yı açın.
-3. TV'nin IP adresini not edin: **Ayarlar > Ağ ve İnternet >** bağlı olduğunuz ağ.
+1. **Geliştirici modunu açın:** Ayarlar > Hakkında (TV'de: Ayarlar > Cihaz Tercihleri > Hakkında) > **Yapı numarası** satırına 7 kez basın.
+2. **Geliştirici seçenekleri** içinde şunları açın:
+   - **USB hata ayıklama**
+   - **Kablosuz hata ayıklama** (TV'lerde adı: **Ağ üzerinden hata ayıklama**)
+3. Cihaz bilgisayarla **aynı ağda** (aynı modemde) olsun.
 
-İlk bağlanmada TV ekranında **"USB hata ayıklamaya izin verilsin mi?"** çıkar: **Her zaman izin ver**'i işaretleyip **Tamam** deyin.
+Bunları açınca program cihazı ağda kendisi bulur. İlk bağlanmada cihaz ekranında **"USB hata ayıklamaya izin verilsin mi?"** çıkar: **Her zaman izin ver**'i işaretleyip **Tamam** deyin.
+
+**Telefon ve tabletlerde** (Android 11 ve üstü) bir kez eşleştirme gerekir: Kablosuz hata ayıklama > **Cihazı eşleme koduyla eşle**'ye dokunun; ekranda çıkan adres ve 6 haneli kodu programdaki **"eşleştirme kodu ile eşleştir"** düğmesine yazın.
 
 ## Windows
 
-1. [Releases](../../releases/latest) sayfasından **TVyiAc.exe**'yi indirin, istediğiniz bir klasöre koyun.
-2. Çift tıklayın. İlk açılışta:
-   - scrcpy yoksa sizden izin alıp kurar (winget ile, 1-2 dakika),
-   - TV'nin IP adresini sorar ve bağlanır,
-   - masaüstüne ve Başlat menüsüne **"TV'yi Aç"** koyar.
-3. Sonraki açılışlarda doğrudan TV ekranı gelir.
-
-- Pencereyi **aşağı indirince saatin yanına (sistem tepsisine) iner**; simgeye tıklayınca geri gelir. Sağ tık menüsünde **TV'yi kapat** var.
-- TV adresini değiştirmek için: Başlat menüsünde **"TV'yi Aç - Ayarlar"**.
-- Hiçbir siyah komut penceresi açılmaz.
-- İmzasız olduğu için Windows ilk açılışta "Windows kişisel bilgisayarınızı korudu" diyebilir: **Ek bilgi > Yine de çalıştır**.
-
-Kendiniz derlemek isterseniz: `windows\derle.ps1` (ek kurulum gerekmez, Windows'un kendi C# derleyicisini kullanır).
+1. [Releases](../../releases/latest) sayfasından **TVyiAc.exe**'yi indirin, bir klasöre koyun ve çift tıklayın.
+   (Windows "bilgisayarınızı korudu" derse: **Ek bilgi > Yine de çalıştır**.)
+2. scrcpy yoksa kurulsun mu diye sorar: **Evet** (1-2 dakika).
+3. Açılan pencere ağı kendiliğinden tarar. Listeden cihazınızı seçip **Bağlan**'a basın.
+4. Cihaz ekranındaki izin sorusunu onaylayın, cihaza bir ad verin (ör. "TV"). Masaüstüne **"TV - Aç"** konur.
+5. Başka cihaz eklemek için: Başlat menüsü > **Android Ekran - Cihaz ekle**.
 
 ## Linux
 
@@ -36,8 +36,8 @@ Kendiniz derlemek isterseniz: `windows\derle.ps1` (ek kurulum gerekmez, Windows'
 bash kur-linux.sh
 ```
 
-scrcpy ve adb'yi paket yöneticinizle kurar (apt, dnf, pacman, zypper ya da snap), TV adresini sorar, uygulama menüsüne ve masaüstüne **"TV'yi Aç"** koyar.
-Not: Eski dağıtımların scrcpy paketi (2.4'ten eski) TV'de fare okunu desteklemez; o durumda fare yine çalışır, yalnız TV'de ok görünmez.
+scrcpy ve adb'yi kurar, ağı tarar, cihazları listeler; seçtiğiniz cihaz için uygulama menüsüne ve masaüstüne **"<ad> - Aç"** koyar. Başka cihaz için yeniden çalıştırın.
+Not: Eski dağıtımların scrcpy paketi (2.4'ten eski) cihazda fare okunu desteklemez; fare yine çalışır.
 
 ## macOS
 
@@ -47,22 +47,24 @@ Not: Eski dağıtımların scrcpy paketi (2.4'ten eski) TV'de fare okunu destekl
 bash kur-mac.command
 ```
 
-scrcpy ve adb'yi kurar, TV adresini sorar, **~/Applications** içine ve masaüstüne **"TV'yi Aç"** uygulamasını koyar.
-
 ## Kullanım
 
-- Pencerenin içine tıklayınca fare TV'ye geçer, TV'de ok görünür.
-- **Fareyi bilgisayara geri almak için sol Alt tuşuna** (Mac'te sol Option ya da Cmd) **bir kez basın.**
-- TV'nin sesi TV'den çalmaya devam eder.
+- **"<ad> - Aç"** simgesine çift tıklayın, cihazın ekranı bir pencerede açılır.
+- **Fare cihaza:** Pencerenin içine bir kez tıklayın. Fare cihaza geçer, cihazda fare oku görünür; klavye de cihaza yazar.
+- **Fare bilgisayara:** **Sol Alt** tuşuna bir kez basın (Mac'te sol **Option** ya da **Cmd**). Olmazsa Windows tuşu.
+- **Aşağı indir (Windows):** Pencere saatin yanına (sistem tepsisine) iner; simgeye tıklayınca geri gelir, sağ tık > **kapat**.
+- Cihazın sesi cihazdan çalmaya devam eder.
 
 ## Ayarlar
 
-Görüntü TV'nin işlemcisi yetişsin diye küçük ve hafif tutulur: 1024 piksel, 3 Mbit/sn, 30 kare/sn. Değiştirmek için Windows'ta `windows/TVyiAc.cs` içindeki `Ayarlar` satırını, Linux/Mac'te `linux-mac/tv-ac` içindeki `ARG` satırlarını düzenleyin.
+Görüntü cihazın işlemcisi yetişsin diye küçük ve hafif tutulur: 1024 piksel, 3 Mbit/sn, 30 kare/sn. Değiştirmek için `windows/TVyiAc.cs` içindeki `Ayarlar` satırını ya da `linux-mac/tv-ac` içindeki `TEMEL` satırını düzenleyin.
 
 ## Sorun giderme
 
-- **Gecikme çok:** TV aynı anda ağır video oynatıyorsa işlemcisi yetişemez; `--max-size=800 --video-bit-rate=2M` deneyin.
-- **Bağlanamıyor:** TV açık ve aynı ağda mı? TV'nin IP adresi değişmiş olabilir; modemden TV'ye sabit IP vermek en kalıcı çözümdür.
+- **Cihaz listede yok:** Cihaz açık mı, aynı ağda mı, geliştirici seçenekleri açık mı? Telefon/tablette önce eşleştirme gerekir. Adresi biliyorsanız elle yazabilirsiniz.
+- **Gecikme çok:** Cihaz aynı anda ağır video oynatıyorsa işlemcisi yetişemez.
+- **Bağlantı koptu / adres değişti:** Program cihazı seri numarasıyla ağda yeniden arar; bulamazsa kurulumu açmayı önerir.
+- Windows'ta ayrıntılı kayıt için `TVYIAC_GUNLUK` ortam değişkenine bir dosya yolu verin; `TVyiAc.exe --tara sonuc.txt` ağdaki cihazları dosyaya yazar.
 
 ## Lisans
 

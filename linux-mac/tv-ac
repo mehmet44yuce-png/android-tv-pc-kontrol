@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# TV'yi Aç — Android TV ekranını bu bilgisayarda bir pencerede açar (Linux / macOS).
-# TV adresi: ~/.config/tv-ac/tv.txt (kurulum betiği yazar) ya da ilk argüman.
+# Android Ekran — Android TV, tablet ya da telefonun ekranını bu bilgisayarda açar (Linux / macOS).
+# Kullanım:  tv-ac [CİHAZ ADI]      (ad verilmezse tek cihaz varsa o, birden fazlaysa sorar)
+# Cihazlar: ~/.config/tv-ac/cihazlar.txt (kurulum betiği yazar; satır: ad<TAB>adres<TAB>seri)
 # Fareyi bilgisayara geri almak için: sol Alt (Mac'te sol Option/Cmd) tuşuna bir kez basın.
 set -u
 export PATH="/opt/homebrew/bin:/usr/local/bin:/snap/bin:$PATH"
 
-SURUM_BU="1.2.0"
-DEPO="mehmet44yuce-png/android-tv-pc-kontrol"
+SURUM_BU="1.3.0"
+DEPO="mehmet44yuce-png/android-tv-tablet-telefon-pc-kontrol"
 
 # Kendini güncelle: GitHub'da daha yeni sürüm varsa bu betiği yenisiyle değiştirip yeniden başlar.
 # İnternet yoksa en çok 4 sn bekler ve sessizce devam eder. Kapatmak için: TV_AC_GUNCELLEME=0
@@ -24,49 +25,85 @@ if [ "${TV_AC_GUNCELLEME:-1}" = "1" ] && command -v curl >/dev/null 2>&1 && [ -w
     fi
 fi
 
-AYAR="${XDG_CONFIG_HOME:-$HOME/.config}/tv-ac/tv.txt"
-IP="${1:-}"
-if [ -z "$IP" ] && [ -f "$AYAR" ]; then IP="$(head -n1 "$AYAR" | tr -d '[:space:]')"; fi
+AYAR_KLASORU="${XDG_CONFIG_HOME:-$HOME/.config}/tv-ac"
+CIHAZ_DOSYASI="$AYAR_KLASORU/cihazlar.txt"
+ADB="adb"; command -v adb >/dev/null 2>&1 || { command -v scrcpy.adb >/dev/null 2>&1 && ADB="scrcpy.adb"; }
 
 uyar() {
     if command -v osascript >/dev/null 2>&1; then
-        osascript -e "display alert \"TV'yi Aç\" message \"$1\"" >/dev/null 2>&1
+        osascript -e "display alert \"Android Ekran\" message \"$1\"" >/dev/null 2>&1
     elif command -v zenity >/dev/null 2>&1; then
-        zenity --warning --title="TV'yi Aç" --text="$1" 2>/dev/null
+        zenity --warning --title="Android Ekran" --text="$1" 2>/dev/null
     elif command -v notify-send >/dev/null 2>&1; then
-        notify-send "TV'yi Aç" "$1"
+        notify-send "Android Ekran" "$1"
     else
-        echo "TV'yi Aç: $1" >&2
+        echo "Android Ekran: $1" >&2
     fi
 }
 
-if [ -z "$IP" ]; then uyar "TV adresi yok. Önce kurulum betiğini çalıştırın."; exit 1; fi
-case "$IP" in *:*) ;; *) IP="$IP:5555" ;; esac
-if ! command -v scrcpy >/dev/null 2>&1; then uyar "scrcpy bulunamadı. Önce kurulum betiğini çalıştırın."; exit 1; fi
+# Eski sürümün tek TV dosyası (tv.txt) "TV" adıyla alınır.
+if [ ! -f "$CIHAZ_DOSYASI" ] && [ -f "$AYAR_KLASORU/tv.txt" ]; then
+    printf 'TV\t%s\t\n' "$(head -n1 "$AYAR_KLASORU/tv.txt" | tr -d '[:space:]')" >"$CIHAZ_DOSYASI"
+fi
+[ -f "$CIHAZ_DOSYASI" ] || { uyar "Kayıtlı cihaz yok. Önce kurulum betiğini çalıştırın."; exit 1; }
+
+AD="${1:-}"
+if [ -z "$AD" ]; then
+    SAYI="$(grep -c . "$CIHAZ_DOSYASI")"
+    if [ "$SAYI" -le 1 ]; then
+        AD="$(head -n1 "$CIHAZ_DOSYASI" | cut -f1)"
+    elif command -v osascript >/dev/null 2>&1; then
+        LISTE="$(cut -f1 "$CIHAZ_DOSYASI" | sed 's/"/\\"/g; s/.*/"&"/' | paste -sd, -)"
+        AD="$(osascript -e "choose from list {$LISTE} with prompt \"Hangi cihaz açılsın?\"" 2>/dev/null)"
+        [ "$AD" = "false" ] && exit 0
+    elif command -v zenity >/dev/null 2>&1; then
+        AD="$(cut -f1 "$CIHAZ_DOSYASI" | zenity --list --title="Android Ekran" --text="Hangi cihaz açılsın?" --column="Cihaz" 2>/dev/null)" || exit 0
+    else
+        AD="$(head -n1 "$CIHAZ_DOSYASI" | cut -f1)"
+    fi
+fi
+SATIR="$(awk -F'\t' -v a="$AD" 'tolower($1) == tolower(a)' "$CIHAZ_DOSYASI" | head -n1)"
+[ -n "$SATIR" ] || { uyar "\"$AD\" adında kayıtlı cihaz yok."; exit 1; }
+ADRES="$(printf '%s' "$SATIR" | cut -f2)"; SERI="$(printf '%s' "$SATIR" | cut -f3)"
+case "$ADRES" in *:*) ;; *) ADRES="$ADRES:5555" ;; esac
+command -v scrcpy >/dev/null 2>&1 || { uyar "scrcpy bulunamadı. Önce kurulum betiğini çalıştırın."; exit 1; }
 
 # scrcpy sürümüne göre ayarlar (eski dağıtım paketleri yeni seçenekleri tanımaz).
 SURUM="$(scrcpy --version 2>/dev/null | head -n1 | grep -oE '[0-9]+\.[0-9]+' | head -n1)"
 ANA="${SURUM%%.*}"; ALT="${SURUM#*.}"; ANA="${ANA:-0}"; ALT="${ALT:-0}"
-ARG=(--tcpip="$IP" --max-size=1024 --max-fps=30 --window-title="Android TV")
+TEMEL=(--max-size=1024 --max-fps=30 --window-title="$AD")
+UHID=()
 if [ "$ANA" -ge 2 ]; then
-    ARG+=(--no-audio --video-bit-rate=3M)
-    if [ "$ANA" -gt 2 ] || [ "$ALT" -ge 4 ]; then ARG+=(--mouse=uhid); fi
+    TEMEL+=(--no-audio --video-bit-rate=3M)
+    if [ "$ANA" -gt 2 ] || [ "$ALT" -ge 4 ]; then UHID=(--mouse=uhid); fi
 else
-    ARG+=(--bit-rate=3M)
+    TEMEL+=(--bit-rate=3M)
 fi
 
 # Fare geçişini hatırlat (beklemeden, kısa bildirim).
 if [ "$(uname)" = "Darwin" ]; then
-    IPUCU="TV penceresine tıklayınca fare TV'ye geçer. Geri almak için sol Option ya da Cmd tuşuna bir kez basın."
-    osascript -e "display notification \"$IPUCU\" with title \"TV'yi Aç\"" >/dev/null 2>&1 || true
+    IPUCU="Pencereye tıklayınca fare cihaza geçer. Geri almak için sol Option ya da Cmd tuşuna bir kez basın."
+    osascript -e "display notification \"$IPUCU\" with title \"$AD\"" >/dev/null 2>&1 || true
 else
-    IPUCU="TV penceresine tıklayınca fare TV'ye geçer. Geri almak için sol Alt tuşuna bir kez basın."
-    command -v notify-send >/dev/null 2>&1 && notify-send -t 6000 "TV'yi Aç" "$IPUCU" || true
+    IPUCU="Pencereye tıklayınca fare cihaza geçer. Geri almak için sol Alt tuşuna bir kez basın."
+    command -v notify-send >/dev/null 2>&1 && notify-send -t 6000 "$AD" "$IPUCU" || true
 fi
 
 GUNLUK="${XDG_CACHE_HOME:-$HOME/.cache}/tv-ac.log"
 mkdir -p "$(dirname "$GUNLUK")"
-if ! scrcpy "${ARG[@]}" >"$GUNLUK" 2>&1; then
-    uyar "TV'ye bağlanılamadı ($IP). TV açık ve aynı ağda mı? 'Ağ üzerinden hata ayıklama' açık mı? Ayrıntı: $GUNLUK"
-    exit 1
+ac() { scrcpy --tcpip="$1" "${TEMEL[@]}" ${UHID[@]+"${UHID[@]}"} >"$GUNLUK" 2>&1; }
+
+ac "$ADRES" && exit 0
+# Cihaz gerçek fare okunu desteklemiyorsa normal fareyle yeniden dene.
+if grep -qi uhid "$GUNLUK" && [ "${#UHID[@]}" -gt 0 ]; then UHID=(); ac "$ADRES" && exit 0; fi
+# Kablosuz hata ayıklamada kapı yeniden başlatınca değişir: seri numarasıyla güncel adresi bul.
+if [ -n "$SERI" ]; then
+    YENI="$("$ADB" mdns services 2>/dev/null | grep "adb-$SERI" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+' | head -n1)"
+    if [ -n "$YENI" ] && [ "$YENI" != "$ADRES" ]; then
+        GECICI="$(mktemp)"
+        awk -F'\t' -v OFS='\t' -v a="$AD" -v y="$YENI" 'tolower($1) == tolower(a) {$2 = y} {print}' "$CIHAZ_DOSYASI" >"$GECICI" && mv -f "$GECICI" "$CIHAZ_DOSYASI"
+        ac "$YENI" && exit 0
+    fi
 fi
+uyar "$AD cihazına bağlanılamadı ($ADRES). Cihaz açık ve aynı ağda mı? Hata ayıklama ayarları açık mı? Kurulum betiğini yeniden çalıştırıp cihazı arayabilirsiniz. Ayrıntı: $GUNLUK"
+exit 1

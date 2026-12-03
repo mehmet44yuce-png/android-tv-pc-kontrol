@@ -1,8 +1,10 @@
-// TV'yi Aç — Android TV'yi Windows bilgisayardan yönetme.
-// Tek dosya: ilk açılışta kurulum (scrcpy, TV adresi, kısayollar), sonra TV ekranını açar.
-// Pencere aşağı indirilince sistem tepsisine iner. Hiçbir konsol penceresi açmaz.
+// Android Ekran — Android TV, tablet ve telefonu Windows bilgisayardan yönetme.
+// Tek dosya: ilk açılışta kurulum (scrcpy, ağ taraması, cihaz seçimi, kısayollar), sonra cihaz ekranını açar.
+// Birden fazla cihaz: her biri için masaüstünde ayrı simge ("TV - Aç", "Tablet - Aç", "Telefon - Aç").
+// Pencere aşağı indirilince sistem tepsisine iner. Hiçbir konsol penceresi açmaz. Açılışta kendini günceller.
 // Derleme: windows\derle.ps1 (Windows'un kendi C# derleyicisiyle, ek kurulum gerekmez).
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -10,18 +12,20 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("TV'yi Aç")]
-[assembly: AssemblyProduct("Android TV'yi PC'den yönetme")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyTitle("Android Ekran")]
+[assembly: AssemblyProduct("Android TV, tablet ve telefonu PC'den yönetme")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 
 static class Program
 {
-    const string PencereBasligi = "Android TV";
-    const string Ayarlar = "--no-audio --max-size=1024 --video-bit-rate=3M --max-fps=30 --mouse=uhid";
+    const string UygulamaAdi = "Android Ekran";
+    const string Depo = "mehmet44yuce-png/android-tv-tablet-telefon-pc-kontrol";
+    const string Ayarlar = "--no-audio --max-size=1024 --video-bit-rate=3M --max-fps=30";
 
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
@@ -34,9 +38,173 @@ static class Program
     [DllImport("user32.dll")] static extern bool EnumWindows(PencereGezici f, IntPtr l);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
 
-    // scrcpy'nin TV penceresini bulur (gizliyken de). pid verilirse yalnız o süreçte arar.
+    // ================= cihazlar =================
+    public class Cihaz
+    {
+        public string Ad, Adres, Seri;
+        public string Hedef { get { return Adres.Contains(":") ? Adres : Adres + ":5555"; } }
+    }
+
+    static readonly string AyarKlasoru = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TVyiAc");
+    static string CihazDosyasi { get { return Path.Combine(AyarKlasoru, "cihazlar.txt"); } }
+
+    // Satır biçimi: ad <TAB> adres <TAB> seri. Eski sürümün tv.txt'si "TV" olarak alınır.
+    public static List<Cihaz> CihazlariOku()
+    {
+        var l = new List<Cihaz>();
+        try
+        {
+            if (File.Exists(CihazDosyasi))
+                foreach (var satir in File.ReadAllLines(CihazDosyasi, Encoding.UTF8))
+                {
+                    var p = satir.Split('\t');
+                    if (p.Length >= 2 && p[0].Trim() != "" && p[1].Trim() != "")
+                        l.Add(new Cihaz { Ad = p[0].Trim(), Adres = p[1].Trim(), Seri = p.Length > 2 ? p[2].Trim() : "" });
+                }
+            else
+            {
+                string eski = Path.Combine(AyarKlasoru, "tv.txt");
+                if (File.Exists(eski))
+                {
+                    string ip = File.ReadAllLines(eski).Select(x => x.Trim()).FirstOrDefault(x => x != "");
+                    if (!string.IsNullOrEmpty(ip)) { l.Add(new Cihaz { Ad = "TV", Adres = ip, Seri = "" }); CihazlariYaz(l); }
+                }
+            }
+        }
+        catch { }
+        return l;
+    }
+
+    public static void CihazlariYaz(List<Cihaz> l)
+    {
+        Directory.CreateDirectory(AyarKlasoru);
+        File.WriteAllLines(CihazDosyasi, l.Select(c => c.Ad + "\t" + c.Adres + "\t" + (c.Seri ?? "")).ToArray(), Encoding.UTF8);
+    }
+
+    public static void CihazKaydet(Cihaz yeni)
+    {
+        var l = CihazlariOku();
+        l.RemoveAll(c => c.Ad.Equals(yeni.Ad, StringComparison.OrdinalIgnoreCase) ||
+                         (yeni.Seri != "" && c.Seri == yeni.Seri));
+        l.Add(yeni);
+        CihazlariYaz(l);
+    }
+
+    // ================= başlangıç =================
+    [STAThread]
+    static void Main(string[] args)
+    {
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+
+        string istenen = null;
+        int ci = Array.IndexOf(args, "--cihaz");
+        if (ci >= 0 && ci + 1 < args.Length) istenen = args[ci + 1];
+
+        // Güncelleme ve kurulum için tek kilit (aynı anda iki güncelleme olmasın).
+        bool ilk;
+        using (var genel = new Mutex(true, "Local\\TVyiAc-Genel", out ilk))
+        {
+            if (ilk && !args.Contains("--guncelleme-yok") && Guncelle(genel)) return;
+            if (ilk) genel.ReleaseMutex();
+        }
+
+        Iz("basladi: " + string.Join(" ", args));
+        string scr = ScrcpyBul() ?? ScrcpyKur();
+        Iz("scrcpy: " + scr);
+        if (scr == null) return;
+
+        int ti = Array.IndexOf(args, "--tara");
+        if (ti >= 0 && ti + 1 < args.Length)
+        {   // Sorun giderme: ağdaki cihazları bulup dosyaya yazar, pencere açmaz.
+            var sonuc = KurulumFormu.CihazlariBul(AdbYolu(scr), m => { });
+            File.WriteAllLines(args[ti + 1], sonuc.Select(b => b.ToString()).ToArray(), Encoding.UTF8);
+            return;
+        }
+
+        Cihaz cihaz = null;
+        if (args.Contains("--kur"))
+        {
+            cihaz = new KurulumFormu(scr).Goster();
+            if (cihaz == null) return;
+        }
+        else
+        {
+            var liste = CihazlariOku();
+            if (istenen != null) cihaz = liste.FirstOrDefault(c => c.Ad.Equals(istenen, StringComparison.OrdinalIgnoreCase));
+            if (cihaz == null)
+            {
+                if (liste.Count == 0) cihaz = new KurulumFormu(scr).Goster();
+                else if (liste.Count == 1) cihaz = liste[0];
+                else cihaz = SecimFormu.Sec(scr, liste);
+            }
+            if (cihaz == null) return;
+        }
+
+        bool tek;
+        using (var kilit = new Mutex(true, "Local\\TVyiAc-" + Convert.ToBase64String(Encoding.UTF8.GetBytes(cihaz.Ad.ToLowerInvariant())).Replace('/', '_'), out tek))
+        {
+            if (!tek)
+            {   // Bu cihaz zaten açık: gizli pencereyi geri getir.
+                IntPtr h = CihazPenceresi(0, cihaz.Ad);
+                if (h != IntPtr.Zero) { ShowWindow(h, 9); SetForegroundWindow(h); }
+                return;
+            }
+            bool tekrarDenendi = false;
+            while (true)
+            {
+                var o = new Oturum(scr, cihaz);
+                var sonuc = o.Calistir();
+                if (sonuc == Sonuc.Kapandi) return;
+                // Bağlanamadı. Kablosuz hata ayıklamada kapı yeniden başlatınca değişir: seri numarasıyla yeniden bul.
+                if (!tekrarDenendi)
+                {
+                    tekrarDenendi = true;
+                    string yeniAdres = null;
+                    Bekle(cihaz.Ad + " ağda aranıyor...", delegate { yeniAdres = YenidenBul(AdbYolu(scr), cihaz); });
+                    if (yeniAdres != null && yeniAdres != cihaz.Hedef)
+                    {
+                        cihaz.Adres = yeniAdres; CihazKaydet(cihaz);
+                        continue;
+                    }
+                }
+                var c = MessageBox.Show(cihaz.Ad + " cihazına bağlanılamadı (" + cihaz.Hedef + ").\n\n" +
+                    "• Cihaz açık ve bu bilgisayarla aynı ağda mı?\n" +
+                    "• Geliştirici seçeneklerinde \"USB hata ayıklama\" ve \"Ağ üzerinden / Kablosuz hata ayıklama\" açık mı?\n" +
+                    "• Cihaz ekranında izin sorusu çıktıysa \"Her zaman izin ver\" deyin.\n\n" +
+                    "Kurulumu açıp cihazı yeniden aramak ister misiniz?\n\n" + Son(o.Cikti, 400),
+                    UygulamaAdi, MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                if (c != DialogResult.Yes) return;
+                var yeni = new KurulumFormu(scr).Goster();
+                if (yeni == null) return;
+                cihaz = yeni; tekrarDenendi = true;
+            }
+        }
+    }
+
+    // Seri numarası bilinen cihazın güncel adresini bulur (mdns, sonra ağ taraması).
+    static string YenidenBul(string adb, Cihaz c)
+    {
+        if (string.IsNullOrEmpty(c.Seri)) return null;
+        string o;
+        Calistir(adb, "mdns services", 8000, out o);
+        var m = Regex.Match(o, @"adb-" + Regex.Escape(c.Seri) + @"[^\s]*\s+_adb-tls-connect\._tcp\.?\s+(\d+\.\d+\.\d+\.\d+:\d+)");
+        if (m.Success) return m.Groups[1].Value;
+        foreach (var b in KurulumFormu.CihazlariBul(adb, x => { }))
+            if (b.Seri == c.Seri) return b.Adres;
+        return null;
+    }
+
+    public static string AdbYolu(string scr)
+    {
+        string a = Path.Combine(Path.GetDirectoryName(scr), "adb.exe");
+        return File.Exists(a) ? a : "adb.exe";
+    }
+
+    // scrcpy penceresini bulur (gizliyken de). pid verilirse yalnız o süreçte arar.
     // FindWindow bazı oturumlarda pencereyi göremiyor; EnumWindows görüyor.
-    static IntPtr TvPenceresi(int pid)
+    static IntPtr CihazPenceresi(int pid, string baslik)
     {
         var pidler = pid > 0 ? new[] { pid } : Process.GetProcessesByName("scrcpy").Select(x => x.Id).ToArray();
         IntPtr bulunan = IntPtr.Zero;
@@ -44,49 +212,14 @@ static class Program
         {
             uint wp; GetWindowThreadProcessId(h, out wp);
             if (!pidler.Contains((int)wp)) return true;
-            var sb = new StringBuilder(64); GetWindowText(h, sb, 64);
-            if (sb.ToString() != PencereBasligi) return true;
+            var sb = new StringBuilder(128); GetWindowText(h, sb, 128);
+            if (sb.ToString() != baslik) return true;
             bulunan = h; return false;
         }, IntPtr.Zero);
         return bulunan;
     }
 
-    static readonly string AyarKlasoru = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TVyiAc");
-    static string TvDosyasi { get { return Path.Combine(AyarKlasoru, "tv.txt"); } }
-
-    [STAThread]
-    static void Main(string[] args)
-    {
-        Application.EnableVisualStyles();
-        Application.SetCompatibleTextRenderingDefault(false);
-        bool ilk;
-        using (var kilit = new Mutex(true, "Local\\TVyiAc-Uygulama", out ilk))
-        {
-            if (!ilk)
-            {   // Zaten açık: gizli pencereyi geri getir.
-                IntPtr h = TvPenceresi(0);
-                if (h != IntPtr.Zero) { ShowWindow(h, 9); SetForegroundWindow(h); }
-                return;
-            }
-            if (!args.Contains("--guncelleme-yok") && Guncelle(kilit)) return;
-            string scr = ScrcpyBul() ?? ScrcpyKur();
-            if (scr == null) return;
-            bool kurulum = args.Contains("--kur") || IpOku() == "";
-            if (kurulum && !new KurulumFormu(scr, IpOku()).Goster()) return;
-            while (true)
-            {
-                var sonuc = new TvOturumu(scr, IpOku()).Calistir();
-                if (sonuc) return;
-                // Bağlanamadı: adresi değiştirmeyi öner.
-                if (!new KurulumFormu(scr, IpOku()).Goster()) return;
-            }
-        }
-    }
-
-    // ---------- kendini güncelleme ----------
-    const string Depo = "mehmet44yuce-png/android-tv-pc-kontrol";
-
+    // ================= kendini güncelleme =================
     // GitHub'daki en yeni sürüm bu programdan yeniyse indirir, kendi yerine koyar ve yeniden açar.
     // true: yeni sürüm başlatıldı, bu kopya kapanmalı. Her hata sessizce geçilir (internet yoksa vb.).
     static bool Guncelle(Mutex kilit)
@@ -104,9 +237,8 @@ static class Program
                 w.Encoding = Encoding.UTF8;
                 json = w.DownloadString("https://api.github.com/repos/" + Depo + "/releases/latest");
             }
-            var etiket = System.Text.RegularExpressions.Regex.Match(json, "\"tag_name\"\\s*:\\s*\"v?([0-9.]+)\"");
-            var adres = System.Text.RegularExpressions.Regex.Match(json,
-                "\"browser_download_url\"\\s*:\\s*\"(https://[^\"]+/TVyiAc\\.exe)\"");
+            var etiket = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"v?([0-9.]+)\"");
+            var adres = Regex.Match(json, "\"browser_download_url\"\\s*:\\s*\"(https://[^\"]+/TVyiAc\\.exe)\"");
             if (!etiket.Success || !adres.Success) return false;
             Version yeni, simdiki = Assembly.GetExecutingAssembly().GetName().Version;
             if (!Version.TryParse(etiket.Groups[1].Value, out yeni)) return false;
@@ -158,20 +290,7 @@ static class Program
         }
     }
 
-    // ---------- ayar ----------
-    public static string IpOku()
-    {
-        try { return File.Exists(TvDosyasi) ? (File.ReadAllLines(TvDosyasi).Select(x => x.Trim()).FirstOrDefault(x => x != "") ?? "") : ""; }
-        catch { return ""; }
-    }
-    public static void IpYaz(string ip)
-    {
-        Directory.CreateDirectory(AyarKlasoru);
-        File.WriteAllText(TvDosyasi, ip.Trim() + Environment.NewLine);
-    }
-    public static string Hedef(string ip) { return ip.Contains(":") ? ip : ip + ":5555"; }
-
-    // ---------- scrcpy ----------
+    // ================= scrcpy =================
     static string ScrcpyBul()
     {
         string yan = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "scrcpy", "scrcpy.exe");
@@ -199,43 +318,57 @@ static class Program
     static string ScrcpyKur()
     {
         var cevap = MessageBox.Show(
-            "TV'ye bağlanmak için ücretsiz ve açık kaynak \"scrcpy\" programı gerekiyor.\n\nŞimdi kurulsun mu? (İnternet gerekir, 1-2 dakika sürer.)",
-            "TV'yi Aç", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            "Cihaza bağlanmak için ücretsiz ve açık kaynak \"scrcpy\" programı gerekiyor.\n\nŞimdi kurulsun mu? (İnternet gerekir, 1-2 dakika sürer.)",
+            UygulamaAdi, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
         if (cevap != DialogResult.Yes) return null;
         string winget = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                                      "Microsoft", "WindowsApps", "winget.exe");
         if (!File.Exists(winget)) winget = "winget.exe";
         string cikti = "";
-        int kod = -1;
         Bekle("scrcpy kuruluyor, lütfen bekleyin...", delegate
         {
-            kod = Calistir(winget, "install --id Genymobile.scrcpy -e --silent --accept-source-agreements --accept-package-agreements --disable-interactivity", 600000, out cikti);
+            Calistir(winget, "install --id Genymobile.scrcpy -e --silent --accept-source-agreements --accept-package-agreements --disable-interactivity", 600000, out cikti);
         });
         string scr = ScrcpyBul();
         if (scr == null)
             MessageBox.Show("scrcpy kurulamadı.\n\nElle kurmak için: https://github.com/Genymobile/scrcpy/releases\n" +
                             "İndirdiğiniz ZIP'i bu programın yanında \"scrcpy\" adlı klasöre açın.\n\n" + Son(cikti, 600),
-                            "TV'yi Aç", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            UygulamaAdi, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         return scr;
+    }
+
+    // ================= yardımcılar =================
+    // Sorun giderme kaydı: TVYIAC_GUNLUK ortam değişkeni bir dosya yolu ise adımlar oraya yazılır.
+    static readonly string GunlukYolu = Environment.GetEnvironmentVariable("TVYIAC_GUNLUK");
+    public static void Iz(string m)
+    {
+        if (string.IsNullOrEmpty(GunlukYolu)) return;
+        try { lock (GunlukYolu) File.AppendAllText(GunlukYolu, DateTime.Now.ToString("HH:mm:ss.fff") + " " + m + Environment.NewLine); } catch { }
     }
 
     // Konsol programını gizli çalıştırır, çıktısını toplar.
     public static int Calistir(string dosya, string arg, int zamanAsimiMs, out string cikti)
     {
         var sb = new StringBuilder();
+        Iz("calistir: " + Path.GetFileName(dosya) + " " + arg);
         try
         {
             var psi = new ProcessStartInfo(dosya, arg);
             psi.UseShellExecute = false; psi.CreateNoWindow = true;
             psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
             using (var p = Process.Start(psi))
+            using (var bitti1 = new ManualResetEvent(false))
+            using (var bitti2 = new ManualResetEvent(false))
             {
-                p.OutputDataReceived += (s, e) => { if (e.Data != null) lock (sb) sb.AppendLine(e.Data); };
-                p.ErrorDataReceived += (s, e) => { if (e.Data != null) lock (sb) sb.AppendLine(e.Data); };
+                p.OutputDataReceived += (s, e) => { if (e.Data != null) { lock (sb) sb.AppendLine(e.Data); } else try { bitti1.Set(); } catch { } };
+                p.ErrorDataReceived += (s, e) => { if (e.Data != null) { lock (sb) sb.AppendLine(e.Data); } else try { bitti2.Set(); } catch { } };
                 p.BeginOutputReadLine(); p.BeginErrorReadLine();
-                if (!p.WaitForExit(zamanAsimiMs)) { try { p.Kill(); } catch { } cikti = sb.ToString(); return -1; }
-                p.WaitForExit();
-                cikti = sb.ToString();
+                if (!p.WaitForExit(zamanAsimiMs)) { try { p.Kill(); } catch { } lock (sb) cikti = sb.ToString(); return -1; }
+                // Parametresiz WaitForExit KULLANMA: adb ilk çalışmada arka plan sunucusu başlatır, sunucu
+                // çıktı borularını devralır ve akışlar hiç kapanmaz -> sonsuz bekleme. Kısa süre bekle, al.
+                bitti1.WaitOne(1000); bitti2.WaitOne(500);   // (WaitAll STA iş parçacığında çalışmaz)
+                lock (sb) cikti = sb.ToString();
+                Iz("  bitti (" + p.ExitCode + "): " + Son(cikti, 150).Replace("\r", "").Replace("\n", " | "));
                 return p.ExitCode;
             }
         }
@@ -248,24 +381,38 @@ static class Program
     public static void Bekle(string mesaj, ThreadStart is_)
     {
         var f = new Form();
-        f.Text = "TV'yi Aç"; f.FormBorderStyle = FormBorderStyle.FixedDialog; f.ControlBox = false;
-        f.StartPosition = FormStartPosition.CenterScreen; f.ClientSize = new Size(360, 80); f.Font = new Font("Segoe UI", 10f);
+        f.Text = UygulamaAdi; f.FormBorderStyle = FormBorderStyle.FixedDialog; f.ControlBox = false;
+        f.StartPosition = FormStartPosition.CenterScreen; f.ClientSize = new Size(380, 80); f.Font = new Font("Segoe UI", 10f);
         var l = new Label(); l.Text = mesaj; l.Dock = DockStyle.Fill; l.TextAlign = ContentAlignment.MiddleCenter;
         f.Controls.Add(l);
         var t = new Thread(() => { try { is_(); } finally { f.BeginInvoke((MethodInvoker)f.Close); } });
+        t.IsBackground = true;
         f.Shown += (s, e) => t.Start();
         Application.Run(f);
     }
 
-    // ---------- kısayollar ----------
-    public static void KisayollariKur(string scr)
+    public static Icon UygulamaSimgesi()
+    {
+        try { return Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { return SystemIcons.Application; }
+    }
+
+    // ================= kısayollar =================
+    static string DosyaAdi(string s)
+    {
+        foreach (var ch in Path.GetInvalidFileNameChars()) s = s.Replace(ch, '-');
+        return s;
+    }
+
+    public static void KisayollariKur(Cihaz c)
     {
         string exe = Application.ExecutablePath;
         string ikon = exe + ",0";
-        Kisayol(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "TV'yi Aç.lnk"), exe, "", ikon);
+        string ad = DosyaAdi(c.Ad) + " - Aç.lnk";
+        string arg = "--cihaz \"" + c.Ad + "\"";
+        Kisayol(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), ad), exe, arg, ikon);
         string programlar = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
-        Kisayol(Path.Combine(programlar, "TV'yi Aç.lnk"), exe, "", ikon);
-        Kisayol(Path.Combine(programlar, "TV'yi Aç - Ayarlar.lnk"), exe, "--kur", ikon);
+        Kisayol(Path.Combine(programlar, ad), exe, arg, ikon);
+        Kisayol(Path.Combine(programlar, UygulamaAdi + " - Cihaz ekle.lnk"), exe, "--kur", ikon);
     }
 
     static void Kisayol(string yol, string hedef, string arg, string ikon)
@@ -280,30 +427,36 @@ static class Program
             lt.InvokeMember("Arguments", BindingFlags.SetProperty, null, l, new object[] { arg });
             lt.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, l, new object[] { Path.GetDirectoryName(hedef) });
             lt.InvokeMember("IconLocation", BindingFlags.SetProperty, null, l, new object[] { ikon });
-            lt.InvokeMember("Description", BindingFlags.SetProperty, null, l, new object[] { "Android TV ekranını bu bilgisayarda açar" });
+            lt.InvokeMember("Description", BindingFlags.SetProperty, null, l, new object[] { "Android cihazın ekranını bu bilgisayarda açar" });
             lt.InvokeMember("Save", BindingFlags.InvokeMethod, null, l, null);
         }
         catch { }
     }
 
-    // ---------- TV penceresi + sistem tepsisi ----------
-    class TvOturumu
+    // ================= cihaz penceresi + sistem tepsisi =================
+    enum Sonuc { Kapandi, Baglanamadi }
+
+    class Oturum
     {
-        readonly string scr, ip;
+        readonly string scr;
+        readonly Cihaz cihaz;
         Process p;
         IntPtr hwnd = IntPtr.Zero;
         NotifyIcon ikon;
         System.Windows.Forms.Timer zaman;
         readonly StringBuilder cikti = new StringBuilder();
-        bool basarili, uyarildi;
+        bool basarili, uyarildi, uhidDenendi;
         DateTime baslangic;
 
-        public TvOturumu(string scr, string ip) { this.scr = scr; this.ip = ip; }
+        public string Cikti { get { lock (cikti) return cikti.ToString(); } }
 
-        // true: pencere açıldı ve kullanıcı kapattı. false: bağlanamadı.
-        public bool Calistir()
+        public Oturum(string scr, Cihaz cihaz) { this.scr = scr; this.cihaz = cihaz; }
+
+        void Baslat(bool uhid)
         {
-            var psi = new ProcessStartInfo(scr, "--tcpip=" + Hedef(ip) + " " + Ayarlar + " --window-title=\"" + PencereBasligi + "\"");
+            // uhid: cihazda gerçek fare oku. Desteklemeyen eski cihazlarda normal fareyle yeniden denenir.
+            var psi = new ProcessStartInfo(scr, "--tcpip=" + cihaz.Hedef + " " + Ayarlar +
+                (uhid ? " --mouse=uhid" : "") + " --window-title=\"" + cihaz.Ad.Replace("\"", "'") + "\"");
             psi.UseShellExecute = false; psi.CreateNoWindow = true;
             psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
             psi.WorkingDirectory = Path.GetDirectoryName(scr);
@@ -312,14 +465,19 @@ static class Program
             p.ErrorDataReceived += (s, e) => { if (e.Data != null) lock (cikti) cikti.AppendLine(e.Data); };
             p.BeginOutputReadLine(); p.BeginErrorReadLine();
             baslangic = DateTime.Now;
+        }
+
+        public Sonuc Calistir()
+        {
+            Baslat(true);
 
             ikon = new NotifyIcon();
-            try { ikon.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { ikon.Icon = SystemIcons.Application; }
-            ikon.Text = "TV'yi Aç - bağlanıyor...";
+            ikon.Icon = UygulamaSimgesi();
+            ikon.Text = Kisalt(cihaz.Ad + " - bağlanıyor...");
             ikon.Visible = true;
             var menu = new ContextMenuStrip();
-            menu.Items.Add("TV'yi göster", null, (s, e) => Goster());
-            menu.Items.Add("TV'yi kapat", null, (s, e) => Kapat());
+            menu.Items.Add(cihaz.Ad + " - göster", null, (s, e) => Goster());
+            menu.Items.Add(cihaz.Ad + " - kapat", null, (s, e) => Kapat());
             ikon.ContextMenuStrip = menu;
             ikon.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) Goster(); };
 
@@ -330,38 +488,33 @@ static class Program
             Application.Run();
 
             zaman.Stop(); ikon.Visible = false; ikon.Dispose();
-            if (!basarili)
-            {
-                string metin;
-                lock (cikti) metin = cikti.ToString();
-                var c = MessageBox.Show("TV'ye bağlanılamadı (" + Hedef(ip) + ").\n\n" +
-                    "• TV açık ve bu bilgisayarla aynı ağda mı?\n" +
-                    "• TV'de \"Ağ üzerinden hata ayıklama\" açık mı?\n" +
-                    "• TV ekranında izin sorusu çıktıysa \"Her zaman izin ver\" deyin.\n\n" +
-                    "TV adresini değiştirmek ister misiniz?\n\n" + Son(metin, 400),
-                    "TV'yi Aç", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-                return c != DialogResult.Yes;   // Hayır: çık (true = döngüyü bitir)
-            }
-            return true;
+            return basarili ? Sonuc.Kapandi : Sonuc.Baglanamadi;
         }
+
+        static string Kisalt(string s) { return s.Length <= 63 ? s : s.Substring(0, 63); }
 
         void Tik(object s, EventArgs e)
         {
             if (hwnd == IntPtr.Zero)
             {
-                IntPtr h = p.HasExited ? IntPtr.Zero : TvPenceresi(p.Id);
+                IntPtr h = p.HasExited ? IntPtr.Zero : CihazPenceresi(p.Id, cihaz.Ad.Replace("\"", "'"));
                 if (h != IntPtr.Zero && IsWindowVisible(h))
                 {
                     hwnd = h; basarili = true;
-                    ikon.Text = "TV'yi Aç - tıklayınca açılır";
+                    ikon.Text = Kisalt(cihaz.Ad + " - tıklayınca açılır");
                     // Fare geçişini hatırlat, sonra simgeyi gizle (yalnız tepsiye inince görünür).
-                    ikon.ShowBalloonTip(6000, "TV'yi Aç",
-                        "TV penceresine tıklayınca fare TV'ye geçer.\nFareyi Windows'a geri almak için sol Alt tuşuna bir kez basın.",
+                    ikon.ShowBalloonTip(6000, cihaz.Ad,
+                        "Pencereye tıklayınca fare cihaza geçer.\nFareyi Windows'a geri almak için sol Alt tuşuna bir kez basın.",
                         ToolTipIcon.Info);
                     var gizle = new System.Windows.Forms.Timer();
                     gizle.Interval = 7000;
                     gizle.Tick += (s2, e2) => { gizle.Stop(); gizle.Dispose(); if (IsWindowVisible(hwnd)) ikon.Visible = false; };
                     gizle.Start();
+                }
+                else if (p.HasExited && !uhidDenendi && Cikti.ToLower().Contains("uhid"))
+                {
+                    uhidDenendi = true;   // cihaz gerçek fare okunu desteklemiyor: normal fareyle aç
+                    Baslat(false);
                 }
                 else if (p.HasExited || (DateTime.Now - baslangic).TotalSeconds > 60)
                 {
@@ -371,15 +524,14 @@ static class Program
                 return;
             }
             if (p.HasExited || !IsWindow(hwnd)) { Application.ExitThread(); return; }
-            bool gorunur = IsWindowVisible(hwnd);
-            if (gorunur && IsIconic(hwnd))
+            if (IsWindowVisible(hwnd) && IsIconic(hwnd))
             {
                 ShowWindow(hwnd, 0);   // görev çubuğundan kalkar
                 ikon.Visible = true;
                 if (!uyarildi)
                 {
                     uyarildi = true;
-                    ikon.ShowBalloonTip(2500, "TV", "TV burada. Açmak için simgeye tıklayın.", ToolTipIcon.None);
+                    ikon.ShowBalloonTip(2500, cihaz.Ad, cihaz.Ad + " burada. Açmak için simgeye tıklayın.", ToolTipIcon.None);
                 }
             }
         }
@@ -398,54 +550,304 @@ static class Program
         }
     }
 
-    // ---------- ilk kurulum penceresi ----------
+    // ================= birden fazla cihaz: seçim =================
+    class SecimFormu : Form
+    {
+        Cihaz secilen;
+
+        public static Cihaz Sec(string scr, List<Cihaz> liste)
+        {
+            var f = new SecimFormu(scr, liste);
+            f.ShowDialog();
+            return f.secilen;
+        }
+
+        SecimFormu(string scr, List<Cihaz> liste)
+        {
+            Text = UygulamaAdi; Font = new Font("Segoe UI", 11f); Icon = UygulamaSimgesi();
+            FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            var akis = new FlowLayoutPanel();
+            akis.FlowDirection = FlowDirection.TopDown; akis.Dock = DockStyle.Fill; akis.Padding = new Padding(16);
+            akis.AutoSize = true; akis.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            var l = new Label(); l.Text = "Hangi cihaz açılsın?"; l.AutoSize = true; l.Margin = new Padding(0, 0, 0, 10);
+            akis.Controls.Add(l);
+            foreach (var c in liste)
+            {
+                var b = new Button(); b.Text = c.Ad; b.Width = 300; b.Height = 44;
+                var cc = c;
+                b.Click += (s, e) => { secilen = cc; Close(); };
+                akis.Controls.Add(b);
+            }
+            var ekle = new Button(); ekle.Text = "+ Yeni cihaz ekle"; ekle.Width = 300; ekle.Height = 38;
+            ekle.Margin = new Padding(3, 14, 3, 3);
+            ekle.Click += (s, e) => { Hide(); secilen = new KurulumFormu(scr).Goster(); Close(); };
+            akis.Controls.Add(ekle);
+            Controls.Add(akis);
+            AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        }
+    }
+
+    // ================= kurulum: ağ taraması, eşleştirme, bağlanma =================
+    public class Bulunan
+    {
+        public string Adres, Ad, Tur, Seri;
+        public bool Izinli;
+        public override string ToString() { return Ad + "   (" + Adres + ")"; }
+    }
+
     class KurulumFormu : Form
     {
         readonly string scr;
         readonly TextBox ipKutu = new TextBox();
         readonly Label durum = new Label();
         readonly Button dugme = new Button();
-        bool tamam;
+        readonly ListBox liste = new ListBox();
+        readonly Button tara = new Button();
+        readonly Button eslestir = new Button();
+        Cihaz sonuc;
+        string Adb { get { return AdbYolu(scr); } }
 
-        public KurulumFormu(string scr, string eskiIp)
+        public KurulumFormu(string scr)
         {
             this.scr = scr;
-            Text = "TV'yi Aç " + Application.ProductVersion.Substring(0, 3) + " - Kurulum";
+            Text = UygulamaAdi + " " + Application.ProductVersion.Substring(0, 3) + " - Cihaz ekle";
             Font = new Font("Segoe UI", 10f);
             FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(560, 400);
-            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+            ClientSize = new Size(620, 610);
+            Icon = UygulamaSimgesi();
 
             var bilgi = new Label();
-            bilgi.SetBounds(16, 12, 528, 210);
+            bilgi.SetBounds(16, 12, 588, 200);
             bilgi.Text =
-                "TV'de bir kez yapılacaklar:\n\n" +
-                "1. Ayarlar > Cihaz Tercihleri > Hakkında > \"Yapı\" satırına 7 kez basın.\n" +
-                "2. Ayarlar > Cihaz Tercihleri > Geliştirici seçenekleri:\n" +
-                "    \"USB hata ayıklama\" ve \"Ağ üzerinden hata ayıklama\" açık olsun.\n" +
-                "3. TV'nin IP adresini bulun: Ayarlar > Ağ ve İnternet > bağlı ağ.\n\n" +
-                "Sonra adresi aşağıya yazıp \"Bağlan\"a basın. TV ekranında izin sorusu\n" +
-                "çıkınca \"Her zaman izin ver\"i işaretleyip Tamam deyin.";
+                "TV, tablet ya da telefonda bir kez yapılacaklar:\n\n" +
+                "1. Geliştirici modu: Ayarlar > Hakkında (TV'de: Cihaz Tercihleri > Hakkında) >\n" +
+                "    \"Yapı numarası\" satırına 7 kez basın.\n" +
+                "2. Geliştirici seçenekleri içinde açın:\n" +
+                "    • USB hata ayıklama\n" +
+                "    • Kablosuz hata ayıklama  (TV'lerde: Ağ üzerinden hata ayıklama)\n" +
+                "3. Cihaz bu bilgisayarla aynı ağda (aynı modemde) olsun.\n\n" +
+                "Cihazlar aşağıda kendiliğinden listelenir. Seçip \"Bağlan\"a basın.";
             Controls.Add(bilgi);
 
-            var ipEtiket = new Label(); ipEtiket.Text = "TV'nin IP adresi:"; ipEtiket.SetBounds(16, 236, 140, 28);
+            tara.Text = "Ağı yeniden tara"; tara.SetBounds(16, 214, 160, 32);
+            tara.Click += (s, e) => Tara();
+            Controls.Add(tara);
+            var listeEtiket = new Label(); listeEtiket.Text = "Bulunan cihazlar:"; listeEtiket.SetBounds(190, 214, 300, 32);
+            listeEtiket.TextAlign = ContentAlignment.MiddleLeft;
+            Controls.Add(listeEtiket);
+            liste.SetBounds(16, 252, 588, 130);
+            liste.SelectedIndexChanged += (s, e) =>
+            {
+                var b = liste.SelectedItem as Bulunan;
+                if (b != null) ipKutu.Text = b.Adres;
+            };
+            liste.DoubleClick += (s, e) => { if (liste.SelectedItem is Bulunan) Baglan(); };
+            Controls.Add(liste);
+
+            var ipEtiket = new Label(); ipEtiket.Text = "Cihazın adresi:"; ipEtiket.SetBounds(16, 394, 140, 28);
             ipEtiket.TextAlign = ContentAlignment.MiddleLeft;
             Controls.Add(ipEtiket);
-            ipKutu.SetBounds(160, 236, 220, 28); ipKutu.Text = eskiIp ?? "";
+            ipKutu.SetBounds(160, 394, 280, 28);
             Controls.Add(ipKutu);
-            dugme.Text = "Bağlan"; dugme.SetBounds(392, 234, 152, 32);
+            dugme.Text = "Bağlan"; dugme.SetBounds(452, 392, 152, 32);
             dugme.Click += (s, e) => Baglan();
             Controls.Add(dugme);
             AcceptButton = dugme;
 
-            durum.SetBounds(16, 280, 528, 108);
+            eslestir.Text = "Telefon / tablet: eşleştirme kodu ile eşleştir...";
+            eslestir.SetBounds(16, 432, 360, 30);
+            eslestir.Click += (s, e) => Eslestir();
+            Controls.Add(eslestir);
+
+            durum.SetBounds(16, 472, 588, 128);
             Controls.Add(durum);
+
+            Shown += (s, e) => Tara();   // açılır açılmaz ağı tara
         }
 
-        public bool Goster() { ShowDialog(); return tamam; }
+        public Cihaz Goster() { ShowDialog(); return sonuc; }
 
-        void Durum(string m) { if (InvokeRequired) BeginInvoke((MethodInvoker)(() => durum.Text = m)); else durum.Text = m; }
+        void Durum(string m)
+        {
+            if (IsDisposed) return;
+            if (InvokeRequired) BeginInvoke((MethodInvoker)(() => durum.Text = m)); else durum.Text = m;
+        }
+
+        void Tara()
+        {
+            tara.Enabled = false; dugme.Enabled = false;
+            liste.Items.Clear();
+            Durum("Ağ taranıyor...");
+            var t = new Thread(() =>
+            {
+                var bulunan = CihazlariBul(Adb, Durum);
+                if (IsDisposed) return;
+                BeginInvoke((MethodInvoker)(() =>
+                {
+                    foreach (var b in bulunan) liste.Items.Add(b);
+                    tara.Enabled = true; dugme.Enabled = true;
+                    if (bulunan.Count == 0)
+                        Durum("Ağda cihaz bulunamadı. Cihaz açık mı, aynı ağda mı? Geliştirici seçeneklerinde\n\"USB hata ayıklama\" ve \"Kablosuz / Ağ üzerinden hata ayıklama\" açık mı?\n" +
+                              "Telefon ve tabletlerde önce \"eşleştirme kodu ile eşleştir\" gerekir.\nAdresi biliyorsanız elle yazıp \"Bağlan\"a basın.");
+                    else
+                    {
+                        liste.SelectedIndex = 0;
+                        Durum(bulunan.Count + " cihaz bulundu. Cihazınızı seçip \"Bağlan\"a basın.\nCihaz ekranında izin sorusu çıkarsa \"Her zaman izin ver\"i işaretleyip Tamam deyin.");
+                    }
+                }));
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        // Ağdaki Android cihazları bulur: 5555 kapısı açık olanlar (TV'ler, "Ağ üzerinden hata ayıklama")
+        // ve adb mdns ile duyurulanlar (telefon/tablet "Kablosuz hata ayıklama", eşleştirilmiş).
+        public static List<Bulunan> CihazlariBul(string adb, Action<string> durum)
+        {
+            Iz("cihazlari bul");
+            var adresler = new List<string>();
+            int kapi = 5555;   // sorun giderme: TVYIAC_KAPI ile başka kapı denenebilir
+            int.TryParse(Environment.GetEnvironmentVariable("TVYIAC_KAPI") ?? "", out kapi);
+            if (kapi <= 0) kapi = 5555;
+            foreach (var ip in AgTara(kapi)) adresler.Add(ip + ":" + kapi);
+            string o;
+            Calistir(adb, "mdns services", 8000, out o);
+            foreach (Match m in Regex.Matches(o, @"_adb-tls-connect\._tcp\.?\s+(\d+\.\d+\.\d+\.\d+:\d+)"))
+            {
+                string a = m.Groups[1].Value;
+                if (!adresler.Any(x => x.Split(':')[0] == a.Split(':')[0])) adresler.Add(a);
+            }
+            durum(adresler.Count + " cihaz bulundu, adları okunuyor...");
+            var sonuc = new Bulunan[adresler.Count];
+            var isler = adresler.Select((a, i) => new Thread(() => { sonuc[i] = Tani(adb, a); })).ToList();
+            foreach (var t in isler) { t.IsBackground = true; t.Start(); }
+            foreach (var t in isler) t.Join(30000);
+            return sonuc.Where(x => x != null).ToList();
+        }
+
+        // Cihaza bağlanıp türünü (TV / tablet / telefon), markasını, modelini ve seri numarasını okur.
+        static Bulunan Tani(string adb, string adres)
+        {
+            string o;
+            Calistir(adb, "connect " + adres, 8000, out o);
+            // Yalnız gerçekten Android hata ayıklama cevabı verenler: adb listesinde "device" ya da "unauthorized".
+            Calistir(adb, "devices", 8000, out o);
+            var satir = o.Replace("\r", "").Split('\n').Select(x => x.Trim()).FirstOrDefault(x => x.StartsWith(adres + "\t") || x.StartsWith(adres + " "));
+            if (satir == null || !(satir.EndsWith("device") || satir.EndsWith("unauthorized")))
+            {
+                Calistir(adb, "disconnect " + adres, 5000, out o);
+                return null;
+            }
+            Calistir(adb, "-s " + adres + " shell \"getprop ro.product.manufacturer; getprop ro.product.model; getprop ro.build.characteristics; getprop ro.serialno\"", 8000, out o);
+            var s = o.Replace("\r", "").Split('\n').Select(x => x.Trim()).ToArray();
+            var b = new Bulunan { Adres = adres, Seri = "" };
+            if (s.Length < 4 || o.Contains("unauthorized") || o.Contains("error:") || o.Contains("offline"))
+            {
+                b.Ad = "Android cihaz - cihazda izin bekliyor"; b.Tur = "Cihaz";
+                return b;
+            }
+            string marka = s[0], model = s[1], ozellik = s[2].ToLowerInvariant();
+            b.Seri = s[3]; b.Izinli = true;
+            b.Tur = ozellik.Contains("tv") ? "TV" : ozellik.Contains("tablet") ? "Tablet" : "Telefon";
+            string ad = model;
+            if (marka != "" && !model.ToLower().Contains(marka.ToLower())) ad = marka + " " + model;
+            b.Ad = b.Tur + " - " + ad;
+            return b;
+        }
+
+        // Bilgisayarın bağlı olduğu gerçek ağlarda (her biri en çok /24) kapısı açık cihazları bulur.
+        // Tüm bağlantı denemeleri aynı anda başlatılır, ~1,5 sn sonra açık olanlar alınır.
+        static List<string> AgTara(int kapi)
+        {
+            var hedefler = new HashSet<string>();
+            var kendim = new HashSet<string>();
+            foreach (var ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
+                if (ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Loopback ||
+                    ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Tunnel) continue;
+                string tanim = (ni.Description + " " + ni.Name).ToLowerInvariant();
+                Iz("kart: " + tanim);
+                if (tanim.Contains("hyper-v") || tanim.Contains("vethernet") || tanim.Contains("virtual") ||
+                    tanim.Contains("vmware") || tanim.Contains("virtualbox") || tanim.Contains("wsl") ||
+                    tanim.Contains("tailscale") || tanim.Contains("zerotier") || tanim.Contains("vpn")) continue;
+                foreach (var ua in ni.GetIPProperties().UnicastAddresses)
+                {
+                    if (ua.Address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) continue;
+                    var b = ua.Address.GetAddressBytes();
+                    if (b[0] == 169 && b[1] == 254) continue;   // adres alamamış bağdaştırıcı
+                    kendim.Add(ua.Address.ToString());
+                    for (int i = 1; i < 255; i++) hedefler.Add(b[0] + "." + b[1] + "." + b[2] + "." + i);
+                }
+            }
+            Iz("tarama: " + hedefler.Count + " adres");
+            var denemeler = new List<KeyValuePair<string, System.Net.Sockets.TcpClient>>();
+            var sonuclar = new List<IAsyncResult>();
+            foreach (var ip in hedefler.Where(h => !kendim.Contains(h)))
+            {
+                try
+                {
+                    var c = new System.Net.Sockets.TcpClient();
+                    sonuclar.Add(c.BeginConnect(ip, kapi, null, null));
+                    denemeler.Add(new KeyValuePair<string, System.Net.Sockets.TcpClient>(ip, c));
+                }
+                catch { }
+            }
+            Thread.Sleep(1500);
+            var acik = new List<string>();
+            for (int i = 0; i < denemeler.Count; i++)
+            {
+                try
+                {   // EndConnect çağrılmadan TcpClient.Connected false kalır; hata varsa istisna atar.
+                    if (sonuclar[i].IsCompleted) { denemeler[i].Value.EndConnect(sonuclar[i]); acik.Add(denemeler[i].Key); }
+                }
+                catch { }
+                try { denemeler[i].Value.Close(); } catch { }
+            }
+            Iz("tarama bitti, acik: " + string.Join(", ", acik.ToArray()));
+            return acik.OrderBy(x => new Version(x)).ToList();
+        }
+
+        // Android 11+ "Kablosuz hata ayıklama": cihazda "Cihazı eşleme koduyla eşle"de görünen adres ve kod.
+        void Eslestir()
+        {
+            string adres = Sor("Telefon / tablette: Geliştirici seçenekleri > Kablosuz hata ayıklama >\n\"Cihazı eşleme koduyla eşle\".\n\nOrada görünen IP adresi ve bağlantı noktası (örnek 192.168.1.50:37215):");
+            if (string.IsNullOrEmpty(adres)) return;
+            string kod = Sor("Cihazda görünen 6 haneli eşleme kodu:");
+            if (string.IsNullOrEmpty(kod)) return;
+            eslestir.Enabled = false;
+            Durum("Eşleştiriliyor...");
+            var t = new Thread(() =>
+            {
+                string o;
+                Calistir(Adb, "pair " + adres + " " + kod, 20000, out o);
+                bool ok = o.Contains("Successfully paired");
+                BeginInvoke((MethodInvoker)(() =>
+                {
+                    eslestir.Enabled = true;
+                    if (ok) { Durum("Eşleştirildi. Ağ yeniden taranıyor..."); Tara(); }
+                    else Durum("Eşleştirilemedi: " + Son(o, 200) + "\nKod ve adres cihazda göründüğü gibi mi? Kod birkaç dakika geçerlidir.");
+                }));
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        string Sor(string soru, string varsayilan = "")
+        {
+            var f = new Form();
+            f.Text = UygulamaAdi; f.Font = Font; f.FormBorderStyle = FormBorderStyle.FixedDialog;
+            f.MaximizeBox = false; f.MinimizeBox = false; f.StartPosition = FormStartPosition.CenterParent;
+            f.ClientSize = new Size(460, 190);
+            var l = new Label(); l.Text = soru; l.SetBounds(12, 10, 436, 100); f.Controls.Add(l);
+            var k = new TextBox(); k.Text = varsayilan; k.SetBounds(12, 114, 436, 28); f.Controls.Add(k);
+            var tm = new Button(); tm.Text = "Tamam"; tm.DialogResult = DialogResult.OK; tm.SetBounds(256, 150, 92, 30); f.Controls.Add(tm);
+            var ip = new Button(); ip.Text = "Vazgeç"; ip.DialogResult = DialogResult.Cancel; ip.SetBounds(356, 150, 92, 30); f.Controls.Add(ip);
+            f.AcceptButton = tm; f.CancelButton = ip;
+            return f.ShowDialog(this) == DialogResult.OK ? k.Text.Trim() : null;
+        }
 
         void Baglan()
         {
@@ -453,46 +855,55 @@ static class Program
             System.Net.IPAddress tmp;
             if (ip == "" || !System.Net.IPAddress.TryParse(ip.Split(':')[0], out tmp))
             { Durum("Geçerli bir IP adresi yazın, örneğin 192.168.1.50"); return; }
-            dugme.Enabled = false; ipKutu.Enabled = false;
-            Durum("TV'ye bağlanılıyor...");
-            string adb = Path.Combine(Path.GetDirectoryName(scr), "adb.exe");
-            if (!File.Exists(adb)) adb = "adb.exe";
-            string hedef = Hedef(ip);
+            string hedef = ip.Contains(":") ? ip : ip + ":5555";
+            dugme.Enabled = false; ipKutu.Enabled = false; tara.Enabled = false;
+            Durum("Bağlanılıyor...");
             var t = new Thread(() =>
             {
                 string o;
-                Calistir(adb, "connect " + hedef, 20000, out o);
+                Calistir(Adb, "connect " + hedef, 20000, out o);
                 string son = "";
                 for (int i = 0; i < 45; i++)   // izin için en çok ~90 sn bekle
                 {
-                    Calistir(adb, "devices", 10000, out o);
+                    Calistir(Adb, "devices", 10000, out o);
                     var satir = o.Split('\n').Select(x => x.Trim()).FirstOrDefault(x => x.StartsWith(hedef));
                     son = satir ?? "";
                     if (son.EndsWith("\tdevice") || son.EndsWith(" device")) break;
                     if (son.Contains("unauthorized"))
-                        Durum("TV ekranına bakın: \"USB hata ayıklamaya izin verilsin mi?\" sorusunda\n\"Her zaman izin ver\"i işaretleyip Tamam'a basın. Bekleniyor...");
+                        Durum("Cihazın ekranına bakın: \"USB hata ayıklamaya izin verilsin mi?\" sorusunda\n\"Her zaman izin ver\"i işaretleyip Tamam'a basın. Bekleniyor...");
                     else if (son == "")
-                    { Calistir(adb, "connect " + hedef, 20000, out o); Durum("TV bulunamadı, yeniden deneniyor... (" + Son(o, 120) + ")"); }
+                    { Calistir(Adb, "connect " + hedef, 20000, out o); Durum("Cihaz bulunamadı, yeniden deneniyor... (" + Son(o, 120) + ")"); }
                     Thread.Sleep(2000);
                 }
+                Bulunan bilgi = son.EndsWith("device") ? Tani(Adb, hedef) : null;
                 BeginInvoke((MethodInvoker)(() =>
                 {
-                    if (son.EndsWith("device"))
+                    if (bilgi != null && bilgi.Izinli)
                     {
-                        IpYaz(ip);
-                        KisayollariKur(scr);
-                        tamam = true;
-                        MessageBox.Show(this, "Bağlandı. Masaüstüne \"TV'yi Aç\" simgesi kondu.\n\n" +
-                            "• Pencerenin içine tıklayınca fare TV'ye geçer.\n" +
-                            "• Fareyi bilgisayara geri almak için sol Alt tuşuna bir kez basın.\n" +
-                            "• Pencereyi aşağı indirince saatin yanına iner.",
-                            "TV'yi Aç", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        // Ad öner: TV / Tablet / Telefon; aynı türden ikincisi varsa sayı ekle.
+                        var mevcut = CihazlariOku();
+                        var ayni = mevcut.FirstOrDefault(c => bilgi.Seri != "" && c.Seri == bilgi.Seri);
+                        string oneri = ayni != null ? ayni.Ad : bilgi.Tur;
+                        for (int n = 2; ayni == null && mevcut.Any(c => c.Ad.Equals(oneri, StringComparison.OrdinalIgnoreCase)); n++)
+                            oneri = bilgi.Tur + " " + n;
+                        string ad = Sor("Bağlandı: " + bilgi.Ad.Substring(bilgi.Ad.IndexOf(" - ") + 3) +
+                                        "\n\nBu cihazın adı ne olsun? (Masaüstündeki simgenin adı olur.)", oneri);
+                        if (string.IsNullOrEmpty(ad)) ad = oneri;
+                        sonuc = new Cihaz { Ad = ad, Adres = hedef, Seri = bilgi.Seri };
+                        CihazKaydet(sonuc);
+                        KisayollariKur(sonuc);
+                        MessageBox.Show(this, "Hazır. Masaüstüne \"" + ad + " - Aç\" simgesi kondu.\n\n" +
+                            "• Pencerenin içine tıklayınca fare cihaza geçer.\n" +
+                            "• Fareyi Windows'a geri almak için sol Alt tuşuna bir kez basın.\n" +
+                            "• Pencereyi aşağı indirince saatin yanına iner.\n" +
+                            "• Başka cihaz eklemek için: Başlat > \"" + UygulamaAdi + " - Cihaz ekle\".",
+                            UygulamaAdi, MessageBoxButtons.OK, MessageBoxIcon.Information);
                         Close();
                     }
                     else
                     {
-                        Durum("Bağlanılamadı. TV açık mı, aynı ağda mı, \"Ağ üzerinden hata ayıklama\" açık mı?\nAdresi kontrol edip yeniden \"Bağlan\"a basın.");
-                        dugme.Enabled = true; ipKutu.Enabled = true;
+                        Durum("Bağlanılamadı. Cihaz açık mı, aynı ağda mı, hata ayıklama ayarları açık mı?\nTelefon/tablette önce \"eşleştirme kodu ile eşleştir\"i deneyin.");
+                        dugme.Enabled = true; ipKutu.Enabled = true; tara.Enabled = true;
                     }
                 }));
             });
