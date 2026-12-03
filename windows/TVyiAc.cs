@@ -18,8 +18,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Android Ekran")]
 [assembly: AssemblyProduct("Android TV, tablet ve telefonu PC'den yönetme")]
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]
 
 static class Program
 {
@@ -187,6 +187,8 @@ static class Program
     static string YenidenBul(string adb, Cihaz c)
     {
         if (string.IsNullOrEmpty(c.Seri)) return null;
+        var k = MdnsAra(3000).FirstOrDefault(x => !x.Esleme && x.Seri == c.Seri);
+        if (k != null) return k.Adres;
         string o;
         Calistir(adb, "mdns services", 8000, out o);
         var m = Regex.Match(o, @"adb-" + Regex.Escape(c.Seri) + @"[^\s]*\s+_adb-tls-connect\._tcp\.?\s+(\d+\.\d+\.\d+\.\d+:\d+)");
@@ -592,8 +594,220 @@ static class Program
     public class Bulunan
     {
         public string Adres, Ad, Tur, Seri;
-        public bool Izinli;
+        public bool Izinli, Eslesmeli;
+        public string Ip { get { return Adres.Split(':')[0]; } }
         public override string ToString() { return Ad + "   (" + Adres + ")"; }
+    }
+
+    // ================= mDNS: "Kablosuz hata ayıklama" duyurularını doğrudan dinler =================
+    // Telefon/tablet (ve yeni TV'ler) kablosuz hata ayıklamada sabit kapı kullanmaz; adresini ağda mDNS ile duyurur:
+    //   adb-<seri>-<rastgele>._adb-tls-connect._tcp.local  (bağlanma kapısı)
+    //   adb-<seri>-<rastgele>._adb-tls-pairing._tcp.local  (yalnız "eşleme koduyla eşle" ekranı açıkken)
+    // adb'nin kendi mDNS dinleyicisi Windows güvenlik duvarında izni yoksa hiçbir şey göremez; bu sorgu
+    // cevabı doğrudan kendi adresimize istediği (QU) için güvenlik duvarına takılmaz.
+    public class MdnsKayit
+    {
+        public string Ip, Seri, Ornek;
+        public int Kapi;
+        public bool Esleme;
+        public string Adres { get { return Ip + ":" + Kapi; } }
+    }
+
+    static List<System.Net.IPAddress> YerelAdresler()
+    {
+        var l = new List<System.Net.IPAddress>();
+        foreach (var ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
+            if (ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Loopback ||
+                ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Tunnel) continue;
+            string tanim = (ni.Description + " " + ni.Name).ToLowerInvariant();
+            if (tanim.Contains("hyper-v") || tanim.Contains("vethernet") || tanim.Contains("virtual") ||
+                tanim.Contains("vmware") || tanim.Contains("virtualbox") || tanim.Contains("wsl") ||
+                tanim.Contains("tailscale") || tanim.Contains("zerotier") || tanim.Contains("vpn")) continue;
+            foreach (var ua in ni.GetIPProperties().UnicastAddresses)
+            {
+                if (ua.Address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) continue;
+                var b = ua.Address.GetAddressBytes();
+                if (b[0] == 169 && b[1] == 254) continue;
+                l.Add(ua.Address);
+            }
+        }
+        return l;
+    }
+
+    public static List<MdnsKayit> MdnsAra(int sureMs)
+    {
+        var sonuc = new List<MdnsKayit>();
+        var ptr = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var srv = new Dictionary<string, KeyValuePair<int, string>>(StringComparer.OrdinalIgnoreCase);
+        var a = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var kaynak = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var soketler = new List<System.Net.Sockets.UdpClient>();
+        var grup = new System.Net.IPEndPoint(System.Net.IPAddress.Parse("224.0.0.251"), 5353);
+        foreach (var yerel in YerelAdresler())
+        {
+            try
+            {
+                var u = new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(yerel, 0));
+                u.Client.SetSocketOption(System.Net.Sockets.SocketOptionLevel.IP,
+                    System.Net.Sockets.SocketOptionName.MulticastInterface, yerel.GetAddressBytes());
+                u.Client.SetSocketOption(System.Net.Sockets.SocketOptionLevel.IP,
+                    System.Net.Sockets.SocketOptionName.MulticastTimeToLive, 255);
+                soketler.Add(u);
+            }
+            catch { }
+        }
+        // Cevabı herkese (çoklu yayın) gönderen cihazlar için 5353'ü de dinle. İlk seferde Windows
+        // "ağ erişimine izin ver" diye sorabilir; izin verilmezse yukarıdaki doğrudan cevap yolu yine çalışır.
+        try
+        {
+            var dinle = new System.Net.Sockets.UdpClient();
+            dinle.Client.SetSocketOption(System.Net.Sockets.SocketOptionLevel.Socket,
+                System.Net.Sockets.SocketOptionName.ReuseAddress, true);
+            dinle.Client.Bind(new System.Net.IPEndPoint(System.Net.IPAddress.Any, 5353));
+            dinle.MulticastLoopback = false;   // kendi sorularımızı geri duymayalım
+            foreach (var yerel in YerelAdresler()) try { dinle.JoinMulticastGroup(grup.Address, yerel); } catch { }
+            soketler.Add(dinle);
+        }
+        catch { }
+        Action<IEnumerable<KeyValuePair<string, ushort>>> gonder = sorular =>
+        {
+            var paket = MdnsSorgu(sorular);
+            foreach (var u in soketler) try { u.Send(paket, paket.Length, grup); } catch { }
+        };
+        var hizmetler = new List<KeyValuePair<string, ushort>> {
+            new KeyValuePair<string, ushort>("_adb-tls-connect._tcp.local", 12),
+            new KeyValuePair<string, ushort>("_adb-tls-pairing._tcp.local", 12) };
+        string ekHizmet = Environment.GetEnvironmentVariable("TVYIAC_MDNS_DENE");   // sorun giderme: başka hizmeti de sor
+        if (!string.IsNullOrEmpty(ekHizmet))
+            foreach (var h in ekHizmet.Split(',')) hizmetler.Add(new KeyValuePair<string, ushort>(h.Trim(), 12));
+        int paketSayisi = 0;
+        gonder(hizmetler);
+        var bitis = DateTime.Now.AddMilliseconds(sureMs);
+        bool ikinci = false, srvSoruldu = false;
+        while (DateTime.Now < bitis)
+        {
+            foreach (var u in soketler)
+            {
+                try
+                {
+                    while (u.Available > 0)
+                    {
+                        System.Net.IPEndPoint k = null;
+                        var d = u.Receive(ref k);
+                        paketSayisi++;
+                        MdnsCoz(d, k.Address.ToString(), ptr, srv, a, kaynak);
+                    }
+                }
+                catch { }
+            }
+            double kalan = (bitis - DateTime.Now).TotalMilliseconds;
+            if (!ikinci && kalan < sureMs * 0.66) { ikinci = true; gonder(hizmetler); }
+            // Yalnız PTR gelip SRV gelmediyse örnek adlarını ayrıca sor.
+            if (!srvSoruldu && kalan < sureMs * 0.4)
+            {
+                srvSoruldu = true;
+                var eksik = ptr.Where(p => !srv.ContainsKey(p)).ToList();
+                if (eksik.Count > 0) gonder(eksik.Select(p => new KeyValuePair<string, ushort>(p, 33)));
+            }
+            Thread.Sleep(40);
+        }
+        foreach (var u in soketler) try { u.Close(); } catch { }
+        Iz("mdns ham: soket=" + soketler.Count + " paket=" + paketSayisi + " ptr=[" + string.Join("; ", ptr.ToArray()) +
+           "] srv=" + srv.Count + " a=" + a.Count);
+        foreach (var s in srv)
+        {
+            string ornek = s.Key;
+            bool esleme = ornek.IndexOf("._adb-tls-pairing.", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (!esleme && ornek.IndexOf("._adb-tls-connect.", StringComparison.OrdinalIgnoreCase) < 0) continue;
+            string ip;
+            if (!a.TryGetValue(s.Value.Value, out ip)) kaynak.TryGetValue(ornek, out ip);
+            if (string.IsNullOrEmpty(ip)) continue;
+            var m = Regex.Match(ornek, @"^adb-(.+)-[^-.]+\._adb", RegexOptions.IgnoreCase);
+            var kayit = new MdnsKayit { Ip = ip, Kapi = s.Value.Key, Esleme = esleme, Ornek = ornek, Seri = m.Success ? m.Groups[1].Value : "" };
+            if (!sonuc.Any(x => x.Adres == kayit.Adres && x.Esleme == kayit.Esleme)) sonuc.Add(kayit);
+        }
+        Iz("mdns: " + string.Join(", ", sonuc.Select(x => (x.Esleme ? "esle " : "bag ") + x.Adres + " " + x.Seri).ToArray()));
+        return sonuc;
+    }
+
+    static byte[] MdnsSorgu(IEnumerable<KeyValuePair<string, ushort>> sorular)
+    {
+        var ms = new MemoryStream();
+        var liste = sorular.ToList();
+        ms.Write(new byte[] { 0, 0, 0, 0, 0, (byte)liste.Count, 0, 0, 0, 0, 0, 0 }, 0, 12);
+        foreach (var q in liste)
+        {
+            foreach (var parca in q.Key.TrimEnd('.').Split('.'))
+            {
+                var b = Encoding.UTF8.GetBytes(parca);
+                ms.WriteByte((byte)b.Length); ms.Write(b, 0, b.Length);
+            }
+            ms.WriteByte(0);
+            ms.WriteByte((byte)(q.Value >> 8)); ms.WriteByte((byte)q.Value);
+            ms.WriteByte(0x80); ms.WriteByte(0x01);   // IN, cevabı doğrudan bana (QU)
+        }
+        return ms.ToArray();
+    }
+
+    static string MdnsAd(byte[] d, ref int i)
+    {
+        var parcalar = new List<string>();
+        int don = -1, guvenlik = 0;
+        while (i < d.Length && guvenlik++ < 64)
+        {
+            int n = d[i];
+            if (n == 0) { i++; break; }
+            if ((n & 0xC0) == 0xC0)
+            {
+                int hedef = ((n & 0x3F) << 8) | d[i + 1];
+                if (don < 0) don = i + 2;
+                i = hedef;
+                continue;
+            }
+            parcalar.Add(Encoding.UTF8.GetString(d, i + 1, n));
+            i += n + 1;
+        }
+        if (don >= 0) i = don;
+        return string.Join(".", parcalar.ToArray());
+    }
+
+    static void MdnsCoz(byte[] d, string kaynakIp, HashSet<string> ptr, Dictionary<string, KeyValuePair<int, string>> srv,
+                        Dictionary<string, string> a, Dictionary<string, string> kaynak)
+    {
+        try
+        {
+            if (d.Length < 12) return;
+            int qd = (d[4] << 8) | d[5];
+            int kayitSayisi = ((d[6] << 8) | d[7]) + ((d[8] << 8) | d[9]) + ((d[10] << 8) | d[11]);
+            int i = 12;
+            for (int q = 0; q < qd; q++) { MdnsAd(d, ref i); i += 4; }
+            for (int r = 0; r < kayitSayisi && i < d.Length; r++)
+            {
+                string ad = MdnsAd(d, ref i);
+                int tur = (d[i] << 8) | d[i + 1];
+                int uzunluk = (d[i + 8] << 8) | d[i + 9];
+                int veri = i + 10;
+                if (tur == 12)
+                {
+                    int j = veri; string ornek = MdnsAd(d, ref j);
+                    if (ornek.IndexOf("._tcp.", StringComparison.OrdinalIgnoreCase) >= 0 && !ad.StartsWith("_services."))
+                    { ptr.Add(ornek); kaynak[ornek] = kaynakIp; }
+                }
+                else if (tur == 33)
+                {
+                    int port = (d[veri + 4] << 8) | d[veri + 5];
+                    int j = veri + 6; string hedef = MdnsAd(d, ref j);
+                    srv[ad] = new KeyValuePair<int, string>(port, hedef);
+                    kaynak[ad] = kaynakIp;
+                }
+                else if (tur == 1 && uzunluk == 4)
+                    a[ad] = d[veri] + "." + d[veri + 1] + "." + d[veri + 2] + "." + d[veri + 3];
+                i = veri + uzunluk;
+            }
+        }
+        catch { }
     }
 
     class KurulumFormu : Form
@@ -656,9 +870,9 @@ static class Program
             Controls.Add(dugme);
             AcceptButton = dugme;
 
-            eslestir.Text = "Telefon / tablet: eşleştirme kodu ile eşleştir...";
+            eslestir.Text = "Listede yok mu? Eşleştirme kodu ile eşleştir...";
             eslestir.SetBounds(16, 432, 360, 30);
-            eslestir.Click += (s, e) => Eslestir();
+            eslestir.Click += (s, e) => Eslestir(null);
             Controls.Add(eslestir);
 
             durum.SetBounds(16, 472, 588, 128);
@@ -694,7 +908,9 @@ static class Program
                     else
                     {
                         liste.SelectedIndex = 0;
-                        Durum(bulunan.Count + " cihaz bulundu. Cihazınızı seçip \"Bağlan\"a basın.\nCihaz ekranında izin sorusu çıkarsa \"Her zaman izin ver\"i işaretleyip Tamam deyin.");
+                        Durum(bulunan.Count + " cihaz bulundu. Cihazınızı seçip \"Bağlan\"a basın.\n" +
+                              "Cihaz ekranında izin sorusu çıkarsa \"Her zaman izin ver\"i işaretleyip Tamam deyin.\n" +
+                              "\"Eşleştirme gerekiyor\" yazan cihazda program 6 haneli eşleme kodunu sorar.");
                     }
                 }));
             });
@@ -711,17 +927,34 @@ static class Program
             int kapi = 5555;   // sorun giderme: TVYIAC_KAPI ile başka kapı denenebilir
             int.TryParse(Environment.GetEnvironmentVariable("TVYIAC_KAPI") ?? "", out kapi);
             if (kapi <= 0) kapi = 5555;
-            foreach (var ip in AgTara(kapi)) adresler.Add(ip + ":" + kapi);
+            // 5555 taraması ile kablosuz hata ayıklama duyurularını (mDNS) aynı anda topla.
+            List<string> acik = null; List<MdnsKayit> mdns = null;
+            var t1 = new Thread(() => { acik = AgTara(kapi); });
+            var t2 = new Thread(() => { mdns = MdnsAra(3000); });
+            t1.Start(); t2.Start(); t1.Join(); t2.Join();
+            foreach (var ip in acik) adresler.Add(ip + ":" + kapi);
+            var mdnsSeri = new Dictionary<string, string>();   // bağlanma adresi -> seri
+            foreach (var k in mdns.Where(x => !x.Esleme))
+                if (!adresler.Any(x => x.Split(':')[0] == k.Ip)) { adresler.Add(k.Adres); mdnsSeri[k.Adres] = k.Seri; }
             string o;
-            Calistir(adb, "mdns services", 8000, out o);
-            foreach (Match m in Regex.Matches(o, @"_adb-tls-connect\._tcp\.?\s+(\d+\.\d+\.\d+\.\d+:\d+)"))
+            Calistir(adb, "mdns services", 8000, out o);   // adb'nin kendi dinleyicisi (izni varsa)
+            foreach (Match m in Regex.Matches(o, @"adb-(\S+?)-\S+\s+_adb-tls-connect\._tcp\.?\s+(\d+\.\d+\.\d+\.\d+:\d+)"))
             {
-                string a = m.Groups[1].Value;
-                if (!adresler.Any(x => x.Split(':')[0] == a.Split(':')[0])) adresler.Add(a);
+                string a = m.Groups[2].Value;
+                if (!adresler.Any(x => x.Split(':')[0] == a.Split(':')[0])) { adresler.Add(a); mdnsSeri[a] = m.Groups[1].Value; }
             }
             durum(adresler.Count + " cihaz bulundu, adları okunuyor...");
             var sonuc = new Bulunan[adresler.Count];
-            var isler = adresler.Select((a, i) => new Thread(() => { sonuc[i] = Tani(adb, a); })).ToList();
+            var isler = adresler.Select((a, i) => new Thread(() =>
+            {
+                var b = Tani(adb, a);
+                string seri;
+                if (b == null && mdnsSeri.TryGetValue(a, out seri))
+                    // Kablosuz hata ayıklama açık ama bu bilgisayarla henüz eşleşmemiş (telefon/tablet ilk sefer).
+                    b = new Bulunan { Adres = a, Seri = seri, Eslesmeli = true, Tur = "Cihaz",
+                                      Ad = "Telefon / tablet / TV - eşleştirme gerekiyor" };
+                sonuc[i] = b;
+            })).ToList();
             foreach (var t in isler) { t.IsBackground = true; t.Start(); }
             foreach (var t in isler) t.Join(30000);
             return sonuc.Where(x => x != null).ToList();
@@ -811,28 +1044,68 @@ static class Program
         }
 
         // Android 11+ "Kablosuz hata ayıklama": cihazda "Cihazı eşleme koduyla eşle"de görünen adres ve kod.
-        void Eslestir()
+        // Android 11+ "Kablosuz hata ayıklama" eşleştirmesi. Kullanıcı yalnız 6 haneli kodu yazar;
+        // eşleme adresi/kapısı cihazın mDNS duyurusundan bulunur (bulunamazsa elle sorulur).
+        // b: listeden seçilen cihaz (null ise ağdaki ilk eşleme ekranı açık cihaz).
+        void Eslestir(Bulunan b = null)
         {
-            string adres = Sor("Telefon / tablette: Geliştirici seçenekleri > Kablosuz hata ayıklama >\n\"Cihazı eşleme koduyla eşle\".\n\nOrada görünen IP adresi ve bağlantı noktası (örnek 192.168.1.50:37215):");
-            if (string.IsNullOrEmpty(adres)) return;
-            string kod = Sor("Cihazda görünen 6 haneli eşleme kodu:");
+            string kod = Sor("Cihazda: Ayarlar > Geliştirici seçenekleri > Kablosuz hata ayıklama >\n" +
+                             "\"Cihazı eşleme koduyla eşle\"ye dokunun.\n\nEkranda çıkan 6 haneli kodu buraya yazın:");
             if (string.IsNullOrEmpty(kod)) return;
-            eslestir.Enabled = false;
-            Durum("Eşleştiriliyor...");
+            eslestir.Enabled = false; dugme.Enabled = false; tara.Enabled = false;
+            Durum("Cihazın eşleme ekranı ağda aranıyor...");
+            string hedefIp = b != null ? b.Ip : null;
             var t = new Thread(() =>
             {
+                MdnsKayit e = null;
+                for (int i = 0; i < 4 && e == null; i++)
+                    e = MdnsAra(2500).FirstOrDefault(x => x.Esleme && (hedefIp == null || x.Ip == hedefIp));
+                string esleAdres = e != null ? e.Adres : null;
+                if (esleAdres == null)
+                {   // Duyuru gelmedi: adresi kullanıcıya sor (eşleme ekranında yazar).
+                    Invoke((MethodInvoker)(() =>
+                    {
+                        esleAdres = Sor("Eşleme ekranı ağda bulunamadı.\nCihazın eşleme ekranında görünen IP adresi ve bağlantı noktasını yazın\n(örnek 192.168.1.50:37215):");
+                    }));
+                    if (string.IsNullOrEmpty(esleAdres)) { Bitti(false, "Eşleştirme iptal edildi.", null); return; }
+                }
                 string o;
-                Calistir(Adb, "pair " + adres + " " + kod, 20000, out o);
-                bool ok = o.Contains("Successfully paired");
-                BeginInvoke((MethodInvoker)(() =>
+                Durum("Eşleştiriliyor (" + esleAdres + ")...");
+                Calistir(Adb, "pair " + esleAdres + " " + kod, 20000, out o);
+                if (!o.Contains("Successfully paired"))
                 {
-                    eslestir.Enabled = true;
-                    if (ok) { Durum("Eşleştirildi. Ağ yeniden taranıyor..."); Tara(); }
-                    else Durum("Eşleştirilemedi: " + Son(o, 200) + "\nKod ve adres cihazda göründüğü gibi mi? Kod birkaç dakika geçerlidir.");
-                }));
+                    Bitti(false, "Eşleştirilemedi: " + Son(o, 200) + "\nKod cihazda göründüğü gibi mi? Kod, eşleme ekranı kapanınca geçersiz olur.", null);
+                    return;
+                }
+                // Bağlanma kapısı eşleme kapısından farklıdır: duyurudan bul.
+                Durum("Eşleştirildi. Bağlanma adresi aranıyor...");
+                string ip = esleAdres.Split(':')[0];
+                string baglanti = b != null && b.Ip == ip ? b.Adres : null;
+                for (int i = 0; i < 4 && baglanti == null; i++)
+                {
+                    var k = MdnsAra(2500).FirstOrDefault(x => !x.Esleme && x.Ip == ip);
+                    if (k != null) baglanti = k.Adres;
+                }
+                if (baglanti == null)
+                    Invoke((MethodInvoker)(() =>
+                    {
+                        baglanti = Sor("Eşleştirildi. Cihazın Kablosuz hata ayıklama ekranındaki\n\"IP adresi ve bağlantı noktası\"nı yazın (örnek " + ip + ":41235):", ip + ":");
+                    }));
+                Bitti(true, null, baglanti);
             });
             t.IsBackground = true;
             t.Start();
+        }
+
+        void Bitti(bool ok, string mesaj, string baglanti)
+        {
+            BeginInvoke((MethodInvoker)(() =>
+            {
+                eslestir.Enabled = true; dugme.Enabled = true; tara.Enabled = true;
+                if (!ok) { Durum(mesaj); return; }
+                if (!string.IsNullOrEmpty(baglanti)) { ipKutu.Text = baglanti; Baglan(); }
+                else Tara();
+            }));
         }
 
         string Sor(string soru, string varsayilan = "")
@@ -851,6 +1124,8 @@ static class Program
 
         void Baglan()
         {
+            var secili = liste.SelectedItem as Bulunan;
+            if (secili != null && secili.Eslesmeli && secili.Adres == ipKutu.Text.Trim()) { Eslestir(secili); return; }
             string ip = ipKutu.Text.Trim();
             System.Net.IPAddress tmp;
             if (ip == "" || !System.Net.IPAddress.TryParse(ip.Split(':')[0], out tmp))

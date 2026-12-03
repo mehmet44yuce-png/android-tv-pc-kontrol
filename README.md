@@ -17,7 +17,7 @@ Android TV'nin, tabletin ya da telefonun ekranını bilgisayarda bir pencerede a
 
 Bunları açınca program cihazı ağda kendisi bulur. İlk bağlanmada cihaz ekranında **"USB hata ayıklamaya izin verilsin mi?"** çıkar: **Her zaman izin ver**'i işaretleyip **Tamam** deyin.
 
-**Telefon ve tabletlerde** (Android 11 ve üstü) bir kez eşleştirme gerekir: Kablosuz hata ayıklama > **Cihazı eşleme koduyla eşle**'ye dokunun; ekranda çıkan adres ve 6 haneli kodu programdaki **"eşleştirme kodu ile eşleştir"** düğmesine yazın.
+**Telefon ve tabletlerde** (ve Kablosuz hata ayıklama kullanan yeni TV'lerde) bir kez eşleştirme gerekir. Cihaz listede **"eşleştirme gerekiyor"** diye görünür; seçip **Bağlan**'a basın. Cihazda Kablosuz hata ayıklama > **Cihazı eşleme koduyla eşle**'ye dokunun ve ekranda çıkan **6 haneli kodu** programa yazın. Adresi ve bağlantı noktasını program kendisi bulur.
 
 ## Windows
 
@@ -61,7 +61,8 @@ Görüntü cihazın işlemcisi yetişsin diye küçük ve hafif tutulur: 1024 pi
 
 ## Sorun giderme
 
-- **Cihaz listede yok:** Cihaz açık mı, aynı ağda mı, geliştirici seçenekleri açık mı? Telefon/tablette önce eşleştirme gerekir. Adresi biliyorsanız elle yazabilirsiniz.
+- **Cihaz listede yok:** Cihaz açık mı (ekranı açık), aynı ağda mı, geliştirici seçeneklerinde hata ayıklama ayarları açık mı? Telefonlarda Kablosuz hata ayıklama ekran kilitlenince ya da Wi-Fi değişince kendiliğinden kapanabilir; yeniden açıp **Ağı yeniden tara**'ya basın. Hâlâ yoksa **"Listede yok mu? Eşleştirme kodu ile eşleştir"** düğmesini kullanın ya da adresi elle yazın.
+- **Windows ilk taramada "ağ erişimine izin ver" sorarsa** izin verin: cihaz duyurularını dinlemek içindir.
 - **Gecikme çok:** Cihaz aynı anda ağır video oynatıyorsa işlemcisi yetişemez.
 - **Bağlantı koptu / adres değişti:** Program cihazı seri numarasıyla ağda yeniden arar; bulamazsa kurulumu açmayı önerir.
 - Windows'ta ayrıntılı kayıt için `TVYIAC_GUNLUK` ortam değişkenine bir dosya yolu verin; `TVyiAc.exe --tara sonuc.txt` ağdaki cihazları dosyaya yazar.

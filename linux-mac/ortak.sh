@@ -50,22 +50,52 @@ tani() {
     esac
 }
 
+# Çıktı: adres<TAB>kaynak  (kaynak: kapi = 5555 açık, mdns = Kablosuz hata ayıklama duyurusu)
 cihazlari_bul() {
-    { kapi_tara
-      "$ADB" mdns services 2>/dev/null | grep -oE '_adb-tls-connect\._tcp\.?[[:space:]]+[0-9.]+:[0-9]+' | awk '{print $2}'
-    } | awk -F: '!gordum[$1]++'
+    { kapi_tara | awk '{print $0 "\tkapi"}'           # (macOS sed \t tanımaz: awk)
+      mdns_adresleri connect | awk '{print $0 "\tmdns"}'
+    } | awk -F'[:\t]' '!gordum[$1]++'
 }
 
+# adb mdns ile duyurulan adresler. $1: connect | pairing   $2: (isteğe bağlı) yalnız bu IP
+mdns_adresleri() {
+    "$ADB" mdns services 2>/dev/null \
+        | grep -E "_adb-tls-$1\._tcp" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+' \
+        | { if [ -n "${2:-}" ]; then grep "^$2:"; else cat; fi; } || true
+}
+
+# Kablosuz hata ayıklama eşleştirmesi. Kullanıcı yalnız 6 haneli kodu yazar; eşleme kapısı duyurudan bulunur.
+# $1: (isteğe bağlı) cihaz IP'si. Başarılıysa ESLESEN_BAGLANTI = bağlanma adresi (ip:kapı) olur.
 eslestir() {
+    local ip="${1:-}" e_adres="" e_kod i
+    ESLESEN_BAGLANTI=""
     echo
-    echo "Telefon / tablette: Geliştirici seçenekleri > Kablosuz hata ayıklama > 'Cihazı eşleme koduyla eşle'."
-    read -r -p "Orada görünen IP adresi ve bağlantı noktası (ör. 192.168.1.50:37215): " E_ADRES
-    read -r -p "6 haneli eşleme kodu: " E_KOD
-    if "$ADB" pair "$E_ADRES" "$E_KOD" | grep -q "Successfully paired"; then
-        echo "Eşleştirildi."; sleep 2
-    else
-        echo "Eşleştirilemedi. Kod ve adres cihazda göründüğü gibi mi? Kod birkaç dakika geçerlidir."
+    echo "Cihazda: Ayarlar > Geliştirici seçenekleri > Kablosuz hata ayıklama > 'Cihazı eşleme koduyla eşle'ye dokunun."
+    read -r -p "Ekranda çıkan 6 haneli kod: " e_kod
+    [ -n "$e_kod" ] || return 1
+    echo "Eşleme ekranı ağda aranıyor..."
+    for i in 1 2 3 4 5; do
+        e_adres="$(mdns_adresleri pairing "$ip" | head -n1)"
+        [ -n "$e_adres" ] && break
+        sleep 2
+    done
+    if [ -z "$e_adres" ]; then
+        read -r -p "Bulunamadı. Eşleme ekranındaki IP adresi ve bağlantı noktası (ör. 192.168.1.50:37215): " e_adres
+        [ -n "$e_adres" ] || return 1
     fi
+    if ! "$ADB" pair "$e_adres" "$e_kod" | grep -q "Successfully paired"; then
+        echo "Eşleştirilemedi. Kod cihazda göründüğü gibi mi? Kod, eşleme ekranı kapanınca geçersiz olur."
+        return 1
+    fi
+    echo "Eşleştirildi."
+    ip="${e_adres%%:*}"
+    for i in 1 2 3 4 5; do
+        ESLESEN_BAGLANTI="$(mdns_adresleri connect "$ip" | head -n1)"
+        [ -n "$ESLESEN_BAGLANTI" ] && return 0
+        sleep 2
+    done
+    read -r -p "Kablosuz hata ayıklama ekranındaki 'IP adresi ve bağlantı noktası' (ör. $ip:41235): " ESLESEN_BAGLANTI
+    [ -n "$ESLESEN_BAGLANTI" ]
 }
 
 cihaz_kaydet() {   # ad adres seri
@@ -80,12 +110,17 @@ cihaz_ekle() {
     while true; do
         echo
         echo "Ağ taranıyor..."
-        ADRESLER=(); ADLAR=(); TURLER=(); SERILER=()
-        while IFS= read -r a; do
+        ADRESLER=(); ADLAR=(); TURLER=(); SERILER=(); ESLESMELI=()
+        while IFS=$'\t' read -r a kaynak; do
             [ -n "$a" ] || continue
             IFS=$'\t' read -r d t ad s <<<"$(tani "$a")"
-            [ "$d" = "yok" ] && continue
-            ADRESLER+=("$a"); ADLAR+=("$ad"); TURLER+=("$t"); SERILER+=("$s")
+            e=0
+            if [ "$d" = "yok" ]; then
+                # Kablosuz hata ayıklama açık ama bu bilgisayarla eşleşmemiş (telefon/tablet ilk sefer).
+                [ "$kaynak" = "mdns" ] || continue
+                t="Cihaz"; ad="Telefon / tablet / TV - eşleştirme gerekiyor"; s=""; e=1
+            fi
+            ADRESLER+=("$a"); ADLAR+=("$ad"); TURLER+=("$t"); SERILER+=("$s"); ESLESMELI+=("$e")
         done < <(cihazlari_bul)
         echo
         if [ "${#ADRESLER[@]}" -eq 0 ]; then
@@ -94,16 +129,20 @@ cihaz_ekle() {
             echo "Bulunan cihazlar:"
             for i in "${!ADRESLER[@]}"; do echo "  $((i + 1))) ${TURLER[$i]} - ${ADLAR[$i]}   (${ADRESLER[$i]})"; done
         fi
-        echo "  t) yeniden tara    e) telefon/tablet: eşleştirme kodu ile eşleştir    m) adresi elle yaz    q) çık"
+        echo "  t) yeniden tara    e) listede yok: eşleştirme kodu ile eşleştir    m) adresi elle yaz    q) çık"
         read -r -p "Seçiminiz: " S
         case "$S" in
             t) continue ;;
-            e) eslestir; continue ;;
+            e) eslestir "" || continue; HEDEF="$ESLESEN_BAGLANTI" ;;
             q) return 1 ;;
             m) read -r -p "Cihazın IP adresi (ör. 192.168.1.50 ya da 192.168.1.50:37215): " HEDEF
                case "$HEDEF" in *:*) ;; *) HEDEF="$HEDEF:5555" ;; esac ;;
             *) if [[ "$S" =~ ^[0-9]+$ ]] && [ "$S" -ge 1 ] && [ "$S" -le "${#ADRESLER[@]}" ]; then
                    HEDEF="${ADRESLER[$((S - 1))]}"
+                   if [ "${ESLESMELI[$((S - 1))]}" = "1" ]; then
+                       eslestir "${HEDEF%%:*}" || continue
+                       HEDEF="${ESLESEN_BAGLANTI:-$HEDEF}"
+                   fi
                else echo "Geçersiz seçim."; continue; fi ;;
         esac
         echo "Bağlanılıyor... Cihaz ekranında 'USB hata ayıklamaya izin verilsin mi?' çıkarsa 'Her zaman izin ver' + Tamam."
