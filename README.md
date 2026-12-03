@@ -21,12 +21,23 @@ Bunları açınca program cihazı ağda kendisi bulur. İlk bağlanmada cihaz ek
 
 ## Windows
 
-1. [Releases](../../releases/latest) sayfasından **TVyiAc.exe**'yi indirin, bir klasöre koyun ve çift tıklayın.
-   (Windows "bilgisayarınızı korudu" derse: **Ek bilgi > Yine de çalıştır**.)
+**En kolay kurulum (önerilen):** Klavyede **Windows + R**'ye basın, aşağıdaki satırı yapıştırıp **Enter**'a basın:
+
+```
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/mehmet44yuce-png/android-tv-tablet-telefon-pc-kontrol/releases/latest/download/kur.ps1 | iex"
+```
+
+Program indirilir, kurulur ve cihaz ekleme ekranı açılır. Bu yol Windows'un **Akıllı Uygulama Denetimi** uyarısına takılmaz.
+
+**Ya da elle:**
+
+1. [Releases](../../releases/latest) sayfasından **TVyiAc.exe**'yi indirin, kalıcı bir klasöre koyun ve çift tıklayın.
+   - "Windows kişisel bilgisayarınızı korudu" derse: **Ek bilgi > Yine de çalıştır**.
+   - "**Akıllı Uygulama Denetimi** güvenli olmayabilecek bir dosyayı engelledi" derse: dosyaya sağ tıklayın > **Özellikler** > alttaki **Engellemeyi kaldır** kutusunu işaretleyin > **Tamam**, sonra yeniden açın. (Program imzasız olduğu için bu uyarı çıkar.)
 2. scrcpy yoksa kurulsun mu diye sorar: **Evet** (1-2 dakika).
 3. Açılan pencere ağı kendiliğinden tarar. Listeden cihazınızı seçip **Bağlan**'a basın.
 4. Cihaz ekranındaki izin sorusunu onaylayın, cihaza bir ad verin (ör. "TV"). Masaüstüne **"TV - Aç"** konur.
-5. Başka cihaz eklemek için: Başlat menüsü > **Android Ekran - Cihaz ekle**.
+5. **Başka cihaz eklemek (ağı taramak) için:** masaüstündeki **Android Ekran - Cihaz ekle** simgesi, ya da program açıkken saatin yanındaki simgeye sağ tık > **Yeni cihaz ekle (TV / tablet / telefon) - ağı tara**.
 
 ## Linux
 

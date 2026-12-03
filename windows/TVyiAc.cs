@@ -18,8 +18,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Android Ekran")]
 [assembly: AssemblyProduct("Android TV, tablet ve telefonu PC'den yönetme")]
-[assembly: AssemblyVersion("1.4.0.0")]
-[assembly: AssemblyFileVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.4.1.0")]
+[assembly: AssemblyFileVersion("1.4.1.0")]
 
 static class Program
 {
@@ -114,6 +114,7 @@ static class Program
         string scr = ScrcpyBul() ?? ScrcpyKur();
         Iz("scrcpy: " + scr);
         if (scr == null) return;
+        if (Array.IndexOf(args, "--tara") < 0) EkleKisayolunuKur(false);
 
         int ti = Array.IndexOf(args, "--tara");
         if (ti >= 0 && ti + 1 < args.Length)
@@ -405,16 +406,47 @@ static class Program
         return s;
     }
 
+    // Masaüstü klasörleri: Windows'un kayıtlı masaüstü (ör. OneDrive\Desktop) ve varsa kullanıcı klasöründeki Desktop.
+    static List<string> Masaustleri()
+    {
+        var l = new List<string> { Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) };
+        string yerel = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Desktop");
+        if (Directory.Exists(yerel) && !l.Any(x => string.Equals(x.TrimEnd('\\'), yerel.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)))
+            l.Add(yerel);
+        return l;
+    }
+
+    const string EkleKisayolu = UygulamaAdi + " - Cihaz ekle.lnk";
+
     public static void KisayollariKur(Cihaz c)
     {
         string exe = Application.ExecutablePath;
         string ikon = exe + ",0";
         string ad = DosyaAdi(c.Ad) + " - Aç.lnk";
         string arg = "--cihaz \"" + c.Ad + "\"";
-        Kisayol(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), ad), exe, arg, ikon);
-        string programlar = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
-        Kisayol(Path.Combine(programlar, ad), exe, arg, ikon);
-        Kisayol(Path.Combine(programlar, UygulamaAdi + " - Cihaz ekle.lnk"), exe, "--kur", ikon);
+        foreach (var m in Masaustleri()) Kisayol(Path.Combine(m, ad), exe, arg, ikon);
+        Kisayol(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), ad), exe, arg, ikon);
+        EkleKisayolunuKur(true);
+    }
+
+    // "Cihaz ekle" simgesi masaüstünde ve Başlat menüsünde olsun (eski sürümden gelenlerde hiç oluşmamıştı).
+    public static void EkleKisayolunuKur(bool zorla)
+    {
+        string exe = Application.ExecutablePath;
+        var yerler = Masaustleri();
+        yerler.Add(Environment.GetFolderPath(Environment.SpecialFolder.Programs));
+        foreach (var y in yerler)
+        {
+            string yol = Path.Combine(y, EkleKisayolu);
+            if (zorla || !File.Exists(yol)) Kisayol(yol, exe, "--kur", exe + ",0");
+        }
+    }
+
+    // Ayrı bir pencerede cihaz ekleme / ağ tarama ekranını açar.
+    public static void CihazEkleAc()
+    {
+        try { Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--kur --guncelleme-yok") { UseShellExecute = false }); }
+        catch { }
     }
 
     static void Kisayol(string yol, string hedef, string arg, string ikon)
@@ -479,6 +511,8 @@ static class Program
             ikon.Visible = true;
             var menu = new ContextMenuStrip();
             menu.Items.Add(cihaz.Ad + " - göster", null, (s, e) => Goster());
+            menu.Items.Add("Yeni cihaz ekle (TV / tablet / telefon) - ağı tara...", null, (s, e) => CihazEkleAc());
+            menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(cihaz.Ad + " - kapat", null, (s, e) => Kapat());
             ikon.ContextMenuStrip = menu;
             ikon.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) Goster(); };
@@ -503,15 +537,11 @@ static class Program
                 if (h != IntPtr.Zero && IsWindowVisible(h))
                 {
                     hwnd = h; basarili = true;
-                    ikon.Text = Kisalt(cihaz.Ad + " - tıklayınca açılır");
-                    // Fare geçişini hatırlat, sonra simgeyi gizle (yalnız tepsiye inince görünür).
+                    ikon.Text = Kisalt(cihaz.Ad + " - sağ tık: yeni cihaz ekle");
+                    // Simge hep görünür kalır: sağ tık menüsünde "Yeni cihaz ekle" var.
                     ikon.ShowBalloonTip(6000, cihaz.Ad,
-                        "Pencereye tıklayınca fare cihaza geçer.\nFareyi Windows'a geri almak için sol Alt tuşuna bir kez basın.",
+                        "Pencereye tıklayınca fare cihaza geçer; geri almak için sol Alt.\nYeni TV / tablet / telefon eklemek için bu simgeye sağ tıklayın.",
                         ToolTipIcon.Info);
-                    var gizle = new System.Windows.Forms.Timer();
-                    gizle.Interval = 7000;
-                    gizle.Tick += (s2, e2) => { gizle.Stop(); gizle.Dispose(); if (IsWindowVisible(hwnd)) ikon.Visible = false; };
-                    gizle.Start();
                 }
                 else if (p.HasExited && !uhidDenendi && Cikti.ToLower().Contains("uhid"))
                 {
@@ -542,7 +572,6 @@ static class Program
         {
             if (hwnd == IntPtr.Zero) return;
             ShowWindow(hwnd, 9); SetForegroundWindow(hwnd);
-            ikon.Visible = false;
         }
 
         void Kapat()
