@@ -15,8 +15,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("TV'yi Aç")]
 [assembly: AssemblyProduct("Android TV'yi PC'den yönetme")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 static class Program
 {
@@ -277,8 +277,16 @@ static class Program
                 IntPtr h = p.HasExited ? IntPtr.Zero : TvPenceresi(p.Id);
                 if (h != IntPtr.Zero && IsWindowVisible(h))
                 {
-                    hwnd = h; basarili = true; ikon.Visible = false;
+                    hwnd = h; basarili = true;
                     ikon.Text = "TV'yi Aç - tıklayınca açılır";
+                    // Fare geçişini hatırlat, sonra simgeyi gizle (yalnız tepsiye inince görünür).
+                    ikon.ShowBalloonTip(6000, "TV'yi Aç",
+                        "TV penceresine tıklayınca fare TV'ye geçer.\nFareyi Windows'a geri almak için sol Alt tuşuna bir kez basın.",
+                        ToolTipIcon.Info);
+                    var gizle = new System.Windows.Forms.Timer();
+                    gizle.Interval = 7000;
+                    gizle.Tick += (s2, e2) => { gizle.Stop(); gizle.Dispose(); if (IsWindowVisible(hwnd)) ikon.Visible = false; };
+                    gizle.Start();
                 }
                 else if (p.HasExited || (DateTime.Now - baslangic).TotalSeconds > 60)
                 {
@@ -299,7 +307,6 @@ static class Program
                     ikon.ShowBalloonTip(2500, "TV", "TV burada. Açmak için simgeye tıklayın.", ToolTipIcon.None);
                 }
             }
-            else if (gorunur && ikon.Visible) ikon.Visible = false;
         }
 
         void Goster()
@@ -328,7 +335,7 @@ static class Program
         public KurulumFormu(string scr, string eskiIp)
         {
             this.scr = scr;
-            Text = "TV'yi Aç - Kurulum";
+            Text = "TV'yi Aç " + Application.ProductVersion.Substring(0, 3) + " - Kurulum";
             Font = new Font("Segoe UI", 10f);
             FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
