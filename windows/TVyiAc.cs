@@ -18,8 +18,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Android Ekran")]
 [assembly: AssemblyProduct("Android TV, tablet ve telefonu PC'den yönetme")]
-[assembly: AssemblyVersion("1.4.2.0")]
-[assembly: AssemblyFileVersion("1.4.2.0")]
+[assembly: AssemblyVersion("1.4.3.0")]
+[assembly: AssemblyFileVersion("1.4.3.0")]
 
 static class Program
 {
@@ -1187,19 +1187,38 @@ static class Program
                     e = MdnsAra(2500).FirstOrDefault(x => x.Esleme && (hedefIp == null || x.Ip == hedefIp));
                 string esleAdres = e != null ? e.Adres : null;
                 if (esleAdres == null)
-                {   // Duyuru gelmedi: adresi kullanıcıya sor (eşleme ekranında yazar).
-                    Invoke((MethodInvoker)(() =>
+                {   // Duyuru gelmedi: adresi kullanıcıya sor (eşleme ekranında, kodun altında yazar).
+                    // Sık hata: ana ekrandaki bağlanma adresini yazmak -> "protocol fault". Onu kabul etme.
+                    string uyari = "";
+                    while (true)
                     {
-                        esleAdres = Sor("Eşleme ekranı ağda bulunamadı.\nCihazın eşleme ekranında görünen IP adresi ve bağlantı noktasını yazın\n(örnek 192.168.1.50:37215):");
-                    }));
-                    if (string.IsNullOrEmpty(esleAdres)) { Bitti(false, "Eşleştirme iptal edildi.", null); return; }
+                        string onceki = esleAdres;
+                        Invoke((MethodInvoker)(() =>
+                        {
+                            esleAdres = Sor(uyari + "Telefondaki \"Cihazı eşleme koduyla eşle\" penceresinde, 6 haneli KODUN ALTINDA\n" +
+                                            "yazan IP adresi ve bağlantı noktasını yazın (örnek 192.168.1.50:37215).\n" +
+                                            "Kablosuz hata ayıklama ana ekranındaki adres DEĞİL; o pencereyi kapatmayın.",
+                                            onceki ?? (hedefIp != null ? hedefIp + ":" : ""));
+                        }));
+                        if (string.IsNullOrEmpty(esleAdres)) { Bitti(false, "Eşleştirme iptal edildi.", null); return; }
+                        esleAdres = esleAdres.Replace(" ", "");
+                        if (!Regex.IsMatch(esleAdres, @"^\d+\.\d+\.\d+\.\d+:\d+$"))
+                        { uyari = "Adres 192.168.1.50:37215 biçiminde olmalı (iki noktadan sonra sayı).\n\n"; continue; }
+                        if (b != null && esleAdres == b.Adres)
+                        { uyari = "Bu, cihazın BAĞLANMA adresi; eşleştirme adresi farklıdır (son sayılar başka).\n\n"; continue; }
+                        break;
+                    }
                 }
                 string o;
                 Durum("Eşleştiriliyor (" + esleAdres + ")...");
                 Calistir(Adb, "pair " + esleAdres + " " + kod, 20000, out o);
                 if (!o.Contains("Successfully paired"))
                 {
-                    Bitti(false, "Eşleştirilemedi: " + Son(o, 200) + "\nKod cihazda göründüğü gibi mi? Kod, eşleme ekranı kapanınca geçersiz olur.", null);
+                    Bitti(false, "Eşleştirilemedi (" + esleAdres + "): " + Son(o, 160).Trim() + "\n" +
+                              (o.Contains("protocol fault")
+                                ? "Bu adres eşleştirme adresi değil ya da eşleme penceresi kapanmış. Telefonda \"Cihazı eşleme koduyla eşle\"yi\n" +
+                                  "yeniden açın; YENİ kodu ve kodun altındaki adresi kullanın."
+                                : "Kod cihazda göründüğü gibi mi? Kod, eşleme penceresi kapanınca geçersiz olur."), null);
                     return;
                 }
                 // Bağlanma kapısı eşleme kapısından farklıdır: duyurudan bul.
@@ -1238,11 +1257,14 @@ static class Program
             var f = new Form();
             f.Text = UygulamaAdi; f.Font = Font; f.FormBorderStyle = FormBorderStyle.FixedDialog;
             f.MaximizeBox = false; f.MinimizeBox = false; f.StartPosition = FormStartPosition.CenterParent;
-            f.ClientSize = new Size(460, 190);
-            var l = new Label(); l.Text = soru; l.SetBounds(12, 10, 436, 100); f.Controls.Add(l);
-            var k = new TextBox(); k.Text = varsayilan; k.SetBounds(12, 114, 436, 28); f.Controls.Add(k);
-            var tm = new Button(); tm.Text = "Tamam"; tm.DialogResult = DialogResult.OK; tm.SetBounds(256, 150, 92, 30); f.Controls.Add(tm);
-            var ip = new Button(); ip.Text = "Vazgeç"; ip.DialogResult = DialogResult.Cancel; ip.SetBounds(356, 150, 92, 30); f.Controls.Add(ip);
+            // Metnin satır sayısına göre yükseklik (uzun açıklamalar kesilmesin).
+            int y = Math.Max(100, TextRenderer.MeasureText(soru, Font, new Size(556, 0), TextFormatFlags.WordBreak).Height + 12);
+            f.ClientSize = new Size(580, y + 90);
+            var l = new Label(); l.Text = soru; l.SetBounds(12, 10, 556, y); f.Controls.Add(l);
+            var k = new TextBox(); k.Text = varsayilan; k.SetBounds(12, y + 14, 556, 28); f.Controls.Add(k);
+            var tm = new Button(); tm.Text = "Tamam"; tm.DialogResult = DialogResult.OK; tm.SetBounds(376, y + 50, 92, 30); f.Controls.Add(tm);
+            var ip = new Button(); ip.Text = "Vazgeç"; ip.DialogResult = DialogResult.Cancel; ip.SetBounds(476, y + 50, 92, 30); f.Controls.Add(ip);
+            f.Shown += (s, e) => { k.Focus(); k.SelectionStart = k.Text.Length; };
             f.AcceptButton = tm; f.CancelButton = ip;
             return f.ShowDialog(this) == DialogResult.OK ? k.Text.Trim() : null;
         }
