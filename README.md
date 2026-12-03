@@ -64,6 +64,7 @@ bash kur-mac.command
 - **Fare cihaza:** Pencerenin içine bir kez tıklayın. Fare cihaza geçer, cihazda fare oku görünür; klavye de cihaza yazar.
 - **Fare bilgisayara:** **Sol Alt** tuşuna bir kez basın (Mac'te sol **Option** ya da **Cmd**). Olmazsa Windows tuşu.
 - **Aşağı indir (Windows):** Pencere saatin yanına (sistem tepsisine) iner; simgeye tıklayınca geri gelir, sağ tık > **kapat**.
+- **Yardım (Windows):** Saatin yanındaki simgeye sağ tık > **Yardım** (ya da cihaz ekleme penceresindeki **Yardım** düğmesi): tüm tuşlar ve sık sorunların çözümü.
 - **Cihaz tuşları:** **Alt + B** = Geri, **Alt + H** = Ana ekran, **Alt + S** = Son uygulamalar (Mac'te Alt yerine sol Option/Cmd). Cihazda fare oku açıkken sağ tık "geri" değil, normal sağ tıktır; geri için Alt + B kullanın.
 - Cihazın sesi cihazdan çalmaya devam eder.
 - **Film uygulamalarında siyah ekran** (Tabii, Netflix vb.): Bu uygulamalar kopya koruması yüzünden film görüntüsünü ekran paylaşımına vermez; film cihazın kendi ekranında oynar. Filmden çıkmak için **Alt + B**.

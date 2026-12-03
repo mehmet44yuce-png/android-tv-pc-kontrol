@@ -6,7 +6,7 @@
 set -u
 export PATH="/opt/homebrew/bin:/usr/local/bin:/snap/bin:$PATH"
 
-SURUM_BU="1.4.4"
+SURUM_BU="1.5.0"
 DEPO="mehmet44yuce-png/android-tv-tablet-telefon-pc-kontrol"
 
 # Kendini güncelle: GitHub'da daha yeni sürüm varsa bu betiği yenisiyle değiştirip yeniden başlar.

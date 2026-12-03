@@ -18,8 +18,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Android Ekran")]
 [assembly: AssemblyProduct("Android TV, tablet ve telefonu PC'den yönetme")]
-[assembly: AssemblyVersion("1.4.4.0")]
-[assembly: AssemblyFileVersion("1.4.4.0")]
+[assembly: AssemblyVersion("1.5.0.0")]
+[assembly: AssemblyFileVersion("1.5.0.0")]
 
 static class Program
 {
@@ -137,6 +137,8 @@ static class Program
         Iz("scrcpy: " + scr);
         if (scr == null) return;
         if (Array.IndexOf(args, "--tara") < 0) EkleKisayolunuKur(false);
+
+        if (args.Contains("--yardim")) { YardimGoster(); Application.Run(yardimPenceresi); return; }
 
         int ti = Array.IndexOf(args, "--tara");
         if (ti >= 0 && ti + 1 < args.Length)
@@ -491,6 +493,92 @@ static class Program
         catch { }
     }
 
+    // ================= yardım =================
+    const string YardimMetni =
+        "FARE VE KLAVYE\r\n" +
+        "• Pencerenin içine bir kez tıklayın: fare ve klavye cihaza geçer.\r\n" +
+        "• Sol Alt tuşuna bir kez basın: fare bilgisayara geri döner.\r\n" +
+        "• Ctrl + V: bilgisayarda kopyaladığınız yazıyı cihaza yapıştırır.\r\n" +
+        "\r\n" +
+        "CİHAZ TUŞLARI (sol Alt'ı basılı tutup harfe basın)\r\n" +
+        "• Alt + B : Geri (filmden / uygulamadan çıkmak için bir iki kez)\r\n" +
+        "• Alt + H : Ana ekran\r\n" +
+        "• Alt + S : Son açılan uygulamalar\r\n" +
+        "• Alt + M : Menü tuşu\r\n" +
+        "• Alt + ↑ / Alt + ↓ : Ses aç / kıs\r\n" +
+        "• Alt + P : Güç tuşu (ekranı aç / kapat)\r\n" +
+        "• Alt + N : Bildirimleri aç\r\n" +
+        "• Alt + F : Tam ekran aç / kapat\r\n" +
+        "• Alt + R : Ekranı döndür\r\n" +
+        "Not: Cihazda fare oku açıkken sağ tık \"geri\" değil, normal sağ tıktır; geri için Alt + B.\r\n" +
+        "\"Bilgisayarın fare oku\" ayarında ise sağ tık = geri.\r\n" +
+        "\r\n" +
+        "PENCERE VE SİMGE\r\n" +
+        "• Pencereyi küçültünce saatin yanına (sistem tepsisine) iner; simgeye tıklayınca geri gelir.\r\n" +
+        "• Simgeye sağ tık: Görüntü ve fare ayarı, Yeni cihaz ekle, Yardım, Kapat.\r\n" +
+        "• Program her açılışta kendini günceller.\r\n" +
+        "\r\n" +
+        "FARE DONUYOR / GÖRÜNTÜ TAKILIYOR\r\n" +
+        "Simgeye sağ tık > Görüntü ve fare ayarı:\r\n" +
+        "• Akıcı görüntü (60 kare/sn): hızlı Wi-Fi'de daha akıcı.\r\n" +
+        "• Bilgisayarın fare oku - en akıcı: cihazda ok görünmez, bilgisayarın oku kullanılır.\r\n" +
+        "• Hafif: yavaş ağ ya da eski cihaz. Seçim o cihaz için hatırlanır.\r\n" +
+        "\r\n" +
+        "FİLM UYGULAMALARINDA SİYAH EKRAN (Tabii, Netflix vb.)\r\n" +
+        "Bu uygulamalar kopya koruması yüzünden film görüntüsünü ekran paylaşımına vermez; film cihazın\r\n" +
+        "kendi ekranında oynar. Bu programın hatası değildir. Filmden çıkmak için Alt + B.\r\n" +
+        "\r\n" +
+        "YENİ CİHAZ EKLEMEK\r\n" +
+        "• Masaüstündeki \"Android Ekran - Cihaz ekle\" ya da simgeye sağ tık > Yeni cihaz ekle.\r\n" +
+        "• Cihazda: Geliştirici modu (Hakkında > Yapı numarasına 7 kez basın), USB hata ayıklama ve\r\n" +
+        "  Kablosuz hata ayıklama (TV'de: Ağ üzerinden hata ayıklama) açık; cihaz aynı Wi-Fi'de.\r\n" +
+        "• Telefon / tablet ilk sefer eşleştirilir: cihazda Kablosuz hata ayıklama > \"Cihazı eşleme\r\n" +
+        "  koduyla eşle\". Programa 6 haneli kodu yazın. Adres sorarsa KODUN ALTINDAKİ adresi yazın;\r\n" +
+        "  Kablosuz hata ayıklama ana sayfasındaki adres bağlanma adresidir, eşleştirme için değil\r\n" +
+        "  (yanlış adres \"protocol fault\" hatası verir).\r\n" +
+        "\r\n" +
+        "BAĞLANAMADI\r\n" +
+        "• Cihazın ekranı açık ve aynı Wi-Fi'de mi? Telefon / tablet yeniden başlayınca ya da Wi-Fi\r\n" +
+        "  değişince Kablosuz hata ayıklama kapanır: yeniden açın, program cihazı kendisi bulur.\r\n" +
+        "• Cihaz listede çıkmıyorsa: Kablosuz hata ayıklama sayfası açıkken \"Ağı yeniden tara\";\r\n" +
+        "  yine yoksa \"Listede yok mu? Eşleştirme kodu ile eşleştir\".\r\n" +
+        "• \"Ağ bilgisi (kopyala)\": bilgisayarın adresini gösterir. Cihazın adresi aynı sayılarla\r\n" +
+        "  başlamalı (ör. ikisi de 192.168.2.); başlamıyorsa cihaz başka ağdadır.\r\n" +
+        "• Cihazda \"USB hata ayıklamaya izin verilsin mi?\" çıkarsa: \"Her zaman izin ver\" + Tamam.\r\n" +
+        "\r\n" +
+        "MARKAYA ÖZEL AYARLAR (Geliştirici seçenekleri)\r\n" +
+        "• Honor / Huawei: \"Yalnızca şarj modunda ADB hata ayıklamaya izin ver\" açık;\r\n" +
+        "  \"ADB üzerinden yüklemeye izin ver\" açık, \"ADB yüklemelerini izle\" kapalı.\r\n" +
+        "• Xiaomi / Redmi / POCO: \"USB hata ayıklama (Güvenlik ayarları)\" açık (SIM ve Mi hesabı ister);\r\n" +
+        "  kapalıysa görüntü gelir ama fare / klavye çalışmaz.\r\n" +
+        "\r\n" +
+        "WINDOWS \"AKILLI UYGULAMA DENETİMİ ENGELLEDİ\"\r\n" +
+        "TVyiAc.exe'ye sağ tık > Özellikler > \"Engellemeyi kaldır\" > Tamam. Ya da Windows + R'ye\r\n" +
+        "GitHub sayfasındaki tek satır kurulum komutunu yapıştırın.\r\n" +
+        "\r\n" +
+        "Ayrıntılar: github.com/" + Depo;
+
+    static Form yardimPenceresi;
+    public static void YardimGoster()
+    {
+        if (yardimPenceresi != null && !yardimPenceresi.IsDisposed)
+        { yardimPenceresi.WindowState = FormWindowState.Normal; yardimPenceresi.Activate(); return; }
+        var f = new Form();
+        f.Text = UygulamaAdi + " " + Application.ProductVersion.Substring(0, 5) + " - Yardım";
+        f.Icon = UygulamaSimgesi(); f.StartPosition = FormStartPosition.CenterScreen;
+        f.ClientSize = new Size(760, 640); f.MinimumSize = new Size(500, 300);
+        var k = new TextBox();
+        k.Multiline = true; k.ReadOnly = true; k.ScrollBars = ScrollBars.Vertical; k.BackColor = SystemColors.Window;
+        k.Font = new Font("Segoe UI", 10.5f); k.Dock = DockStyle.Fill; k.Text = YardimMetni;
+        k.BorderStyle = BorderStyle.None;
+        var kenar = new Panel(); kenar.Dock = DockStyle.Fill; kenar.Padding = new Padding(14, 10, 6, 6);
+        kenar.BackColor = SystemColors.Window; kenar.Controls.Add(k);
+        f.Controls.Add(kenar);
+        f.Shown += (s, e) => { k.SelectionStart = 0; k.SelectionLength = 0; };
+        yardimPenceresi = f;
+        f.Show();
+    }
+
     // ================= cihaz penceresi + sistem tepsisi =================
     enum Sonuc { Kapandi, Baglanamadi }
 
@@ -546,6 +634,7 @@ static class Program
             }
             menu.Items.Add(ayar);
             menu.Items.Add("Yeni cihaz ekle (TV / tablet / telefon) - ağı tara...", null, (s, e) => CihazEkleAc());
+            menu.Items.Add("Yardım (tuşlar: Alt+B geri, Alt+H ana ekran...)", null, (s, e) => YardimGoster());
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(cihaz.Ad + " - kapat", null, (s, e) => Kapat());
             ikon.ContextMenuStrip = menu;
@@ -1018,8 +1107,12 @@ static class Program
             agBilgi.Click += (s, e) => AgBilgisiGoster();
             Controls.Add(agBilgi);
 
-            durum.SetBounds(16, 472, 588, 128);
+            durum.SetBounds(16, 472, 470, 128);
             Controls.Add(durum);
+
+            var yardim = new Button(); yardim.Text = "Yardım"; yardim.SetBounds(496, 568, 108, 30);
+            yardim.Click += (s, e) => YardimGoster();
+            Controls.Add(yardim);
 
             Shown += (s, e) => Tara();   // açılır açılmaz ağı tara
         }
