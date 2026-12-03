@@ -18,14 +18,33 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Android Ekran")]
 [assembly: AssemblyProduct("Android TV, tablet ve telefonu PC'den yönetme")]
-[assembly: AssemblyVersion("1.4.3.0")]
-[assembly: AssemblyFileVersion("1.4.3.0")]
+[assembly: AssemblyVersion("1.4.4.0")]
+[assembly: AssemblyFileVersion("1.4.4.0")]
 
 static class Program
 {
     const string UygulamaAdi = "Android Ekran";
     const string Depo = "mehmet44yuce-png/android-tv-tablet-telefon-pc-kontrol";
     const string Ayarlar = "--no-audio --max-size=1024 --video-bit-rate=3M --max-fps=30";
+
+    // Cihaz başına görüntü / fare ayarı (tepsi simgesi > sağ tık > Görüntü ve fare ayarı).
+    static readonly string[][] Modlar = {
+        new[] { "",       "Normal (cihazda fare oku, 30 kare/sn)" },
+        new[] { "pcfare", "Bilgisayarın fare oku - en akıcı (cihazda ok görünmez)" },
+        new[] { "akici",  "Akıcı görüntü (cihazda fare oku, 60 kare/sn, hızlı ağ ister)" },
+        new[] { "hafif",  "Hafif (yavaş ağ / eski cihaz, 800 piksel)" } };
+
+    static string ModAyarlari(string mod)
+    {
+        switch (mod)
+        {
+            case "akici": return "--no-audio --max-size=1280 --video-bit-rate=8M --max-fps=60";
+            case "hafif": return "--no-audio --max-size=800 --video-bit-rate=2M --max-fps=30";
+            case "pcfare": return "--no-audio --max-size=1024 --video-bit-rate=4M --max-fps=60";
+            default: return Ayarlar;
+        }
+    }
+    static bool ModUhid(string mod) { return mod != "pcfare"; }
 
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
@@ -42,6 +61,7 @@ static class Program
     public class Cihaz
     {
         public string Ad, Adres, Seri;
+        public string Mod = "";   // görüntü / fare ayarı: "" normal, "akici", "pcfare", "hafif"
         public string Hedef { get { return Adres.Contains(":") ? Adres : Adres + ":5555"; } }
     }
 
@@ -60,7 +80,8 @@ static class Program
                 {
                     var p = satir.Split('\t');
                     if (p.Length >= 2 && p[0].Trim() != "" && p[1].Trim() != "")
-                        l.Add(new Cihaz { Ad = p[0].Trim(), Adres = p[1].Trim(), Seri = p.Length > 2 ? p[2].Trim() : "" });
+                        l.Add(new Cihaz { Ad = p[0].Trim(), Adres = p[1].Trim(), Seri = p.Length > 2 ? p[2].Trim() : "",
+                                          Mod = p.Length > 3 ? p[3].Trim() : "" });
                 }
             else
             {
@@ -79,7 +100,8 @@ static class Program
     public static void CihazlariYaz(List<Cihaz> l)
     {
         Directory.CreateDirectory(AyarKlasoru);
-        File.WriteAllLines(CihazDosyasi, l.Select(c => c.Ad + "\t" + c.Adres + "\t" + (c.Seri ?? "")).ToArray(), Encoding.UTF8);
+        File.WriteAllLines(CihazDosyasi, l.Select(c => c.Ad + "\t" + c.Adres + "\t" + (c.Seri ?? "") +
+            (string.IsNullOrEmpty(c.Mod) ? "" : "\t" + c.Mod)).ToArray(), Encoding.UTF8);
     }
 
     public static void CihazKaydet(Cihaz yeni)
@@ -491,7 +513,7 @@ static class Program
         void Baslat(bool uhid)
         {
             // uhid: cihazda gerçek fare oku. Desteklemeyen eski cihazlarda normal fareyle yeniden denenir.
-            var psi = new ProcessStartInfo(scr, "--tcpip=" + cihaz.Hedef + " " + Ayarlar +
+            var psi = new ProcessStartInfo(scr, "--tcpip=" + cihaz.Hedef + " " + ModAyarlari(cihaz.Mod) +
                 (uhid ? " --mouse=uhid" : "") + " --window-title=\"" + cihaz.Ad.Replace("\"", "'") + "\"");
             psi.UseShellExecute = false; psi.CreateNoWindow = true;
             psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
@@ -505,7 +527,7 @@ static class Program
 
         public Sonuc Calistir()
         {
-            Baslat(true);
+            Baslat(ModUhid(cihaz.Mod));
 
             ikon = new NotifyIcon();
             ikon.Icon = UygulamaSimgesi();
@@ -513,6 +535,16 @@ static class Program
             ikon.Visible = true;
             var menu = new ContextMenuStrip();
             menu.Items.Add(cihaz.Ad + " - göster", null, (s, e) => Goster());
+            var ayar = new ToolStripMenuItem("Görüntü ve fare ayarı (fare donuyorsa)");
+            foreach (var m in Modlar)
+            {
+                string kod = m[0];
+                var oge = new ToolStripMenuItem(m[1]);
+                oge.Checked = (cihaz.Mod ?? "") == kod;
+                oge.Click += (s, e) => ModDegistir(kod);
+                ayar.DropDownItems.Add(oge);
+            }
+            menu.Items.Add(ayar);
             menu.Items.Add("Yeni cihaz ekle (TV / tablet / telefon) - ağı tara...", null, (s, e) => CihazEkleAc());
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(cihaz.Ad + " - kapat", null, (s, e) => Kapat());
@@ -542,7 +574,7 @@ static class Program
                     ikon.Text = Kisalt(cihaz.Ad + " - sağ tık: yeni cihaz ekle");
                     // Simge hep görünür kalır: sağ tık menüsünde "Yeni cihaz ekle" var.
                     ikon.ShowBalloonTip(6000, cihaz.Ad,
-                        "Pencereye tıklayınca fare cihaza geçer; geri almak için sol Alt.\nYeni TV / tablet / telefon eklemek için bu simgeye sağ tıklayın.",
+                        "Pencereye tıklayınca fare cihaza geçer; geri almak için sol Alt.\nFare donuyorsa ya da yeni cihaz eklemek için bu simgeye sağ tıklayın.",
                         ToolTipIcon.Info);
                 }
                 else if (p.HasExited && !uhidDenendi && Cikti.ToLower().Contains("uhid"))
@@ -557,6 +589,15 @@ static class Program
                 }
                 return;
             }
+            if (yenidenBasla && p.HasExited)
+            {   // ayar değişti: aynı cihazı yeni ayarla yeniden aç
+                yenidenBasla = false; hwnd = IntPtr.Zero; uhidDenendi = false;
+                lock (cikti) cikti.Length = 0;
+                ikon.Text = Kisalt(cihaz.Ad + " - yeniden bağlanıyor...");
+                Baslat(ModUhid(cihaz.Mod));
+                return;
+            }
+            if (yenidenBasla) return;   // eski pencere kapanıyor
             if (p.HasExited || !IsWindow(hwnd)) { Application.ExitThread(); return; }
             if (IsWindowVisible(hwnd) && IsIconic(hwnd))
             {
@@ -574,6 +615,23 @@ static class Program
         {
             if (hwnd == IntPtr.Zero) return;
             ShowWindow(hwnd, 9); SetForegroundWindow(hwnd);
+        }
+
+        bool yenidenBasla;
+
+        void ModDegistir(string mod)
+        {
+            if ((cihaz.Mod ?? "") == mod || hwnd == IntPtr.Zero || yenidenBasla) return;
+            cihaz.Mod = mod;
+            try { CihazKaydet(cihaz); } catch { }
+            foreach (ToolStripItem o in ikon.ContextMenuStrip.Items)
+            {
+                var ust = o as ToolStripMenuItem;
+                if (ust == null || ust.DropDownItems.Count != Modlar.Length) continue;
+                for (int i = 0; i < Modlar.Length; i++) ((ToolStripMenuItem)ust.DropDownItems[i]).Checked = Modlar[i][0] == mod;
+            }
+            yenidenBasla = true;
+            PostMessage(hwnd, 0x0010, IntPtr.Zero, IntPtr.Zero);   // pencereyi kapat; Tik yeni ayarla açar
         }
 
         void Kapat()
